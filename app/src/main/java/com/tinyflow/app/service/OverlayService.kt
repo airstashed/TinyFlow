@@ -354,28 +354,20 @@ class OverlayService : Service() {
     private fun toggleDictation() {
         val state = app.dictationController.uiState.value
         if (state.phase == DictationPhase.LISTENING || state.phase == DictationPhase.PREPARING) {
-            app.dictationController.stopAndFinalize { finalText ->
+            app.dictationController.stopAndFinalize(source = com.tinyflow.app.data.NoteSource.BUBBLE) { finalText ->
                 if (finalText.isBlank()) {
                     showTempPill("No speech detected", "#94A3B8", "")
                     return@stopAndFinalize
                 }
-                val a11y = FlowAccessibilityService.instance
-                val result = if (a11y != null) {
-                    a11y.insertText(finalText, currentSettings.autoPasteFallback)
-                } else {
-                    TextInjector.copyToClipboard(this, finalText)
-                    InjectionResult.COPIED_ONLY
-                }
-                val label = when (result) {
-                    InjectionResult.INSERTED -> "✓ Inserted"
-                    InjectionResult.PASTED -> "✓ Pasted"
-                    InjectionResult.COPIED_ONLY -> "Copied to clipboard"
-                    InjectionResult.NO_TARGET -> "Copied (no text field)"
-                }
-                showTempPill(label, "#34D399", finalText)
+                TextInjector.copyToClipboard(this, finalText)
+                showTempPill("✓ Copied & saved to Notes", "#34D399", finalText)
             }
         } else {
-            app.dictationController.startDictation(fromOverlay = true, settings = currentSettings)
+            app.dictationController.startDictation(
+                fromOverlay = true,
+                source = com.tinyflow.app.data.NoteSource.BUBBLE,
+                settings = currentSettings
+            )
         }
     }
 
@@ -397,32 +389,20 @@ class OverlayService : Service() {
             }
         }
         hideFeedbackRunnable = r
-        handler.postDelayed(r, 2200L)
+        handler.postDelayed(r, 2400L)
     }
 
     private fun observeState() {
         serviceScope.launch {
             combine(
                 app.preferences.settings,
-                FlowAccessibilityService.isConnected,
-                FlowAccessibilityService.isTextFieldFocused,
                 app.dictationController.uiState
-            ) { settings, a11yConnected, textFocused, dictation ->
-                Quad(settings, a11yConnected, textFocused, dictation)
-            }.collectLatest { (settings, a11yConnected, textFocused, dictation) ->
+            ) { settings, dictation ->
+                settings to dictation
+            }.collectLatest { (settings, dictation) ->
                 currentSettings = settings
                 app.dictationController.updateSettingsSnapshot(settings)
-
-                val activeDictation = dictation.phase == DictationPhase.LISTENING ||
-                    dictation.phase == DictationPhase.PREPARING ||
-                    dictation.phase == DictationPhase.PROCESSING
-
-                val shouldShowBubble = activeDictation ||
-                    !settings.showBubbleOnlyInTextField ||
-                    !a11yConnected ||
-                    textFocused
-
-                bubbleView?.visibility = if (shouldShowBubble) View.VISIBLE else View.GONE
+                bubbleView?.visibility = View.VISIBLE
 
                 when (dictation.phase) {
                     DictationPhase.LISTENING -> {
@@ -435,7 +415,7 @@ class OverlayService : Service() {
 
                         hideFeedbackRunnable?.let { handler.removeCallbacks(it) }
                         pillStatus?.setTextColor(Color.parseColor("#22D3EE"))
-                        pillStatus?.text = "Listening • Tap bubble to insert"
+                        pillStatus?.text = "Listening • Tap bubble to copy & save"
                         pillText?.text = dictation.liveDisplayText.ifBlank { "Speak now…" }
                         pillText?.visibility = View.VISIBLE
                         positionPill()

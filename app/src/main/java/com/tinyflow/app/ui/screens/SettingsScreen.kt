@@ -45,8 +45,7 @@ fun SettingsScreen(
     onUpdateSpokenPunctuation: (Boolean) -> Unit,
     onUpdateSelfCorrection: (Boolean) -> Unit,
     onUpdateAutoCapitalize: (Boolean) -> Unit,
-    onUpdateBubbleOnlyTextField: (Boolean) -> Unit,
-    onUpdateAutoPaste: (Boolean) -> Unit,
+    onUpdateAutoSaveNotes: (Boolean) -> Unit,
     onUpdateHaptic: (Boolean) -> Unit,
     onUpdateBeam: (Int) -> Unit,
     onUpdateThreads: (Int) -> Unit
@@ -66,7 +65,7 @@ fun SettingsScreen(
                 color = TextPrimary
             )
             Text(
-                text = "Customize Smart Cleanup, floating bubble, and TinyASR decoding",
+                text = "Customize Smart Cleanup, local Notes, and TinyASR decoding",
                 fontSize = 12.sp,
                 color = TextSecondary
             )
@@ -113,19 +112,12 @@ fun SettingsScreen(
             )
         }
 
-        SectionCard(title = "Floating Bubble") {
+        SectionCard(title = "Notes & Dictation") {
             SettingToggleRow(
-                title = "Show only in text fields",
-                subtitle = "Wispr Flow–style auto-show when Accessibility detects an input",
-                checked = settings.showBubbleOnlyInTextField,
-                onCheckedChange = onUpdateBubbleOnlyTextField
-            )
-            HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 8.dp))
-            SettingToggleRow(
-                title = "Clipboard paste fallback",
-                subtitle = "Use paste for WebViews and apps that block direct setText",
-                checked = settings.autoPasteFallback,
-                onCheckedChange = onUpdateAutoPaste
+                title = "Auto-save to Notes",
+                subtitle = "Saves every dictation, keyboard entry, and bubble transcript offline",
+                checked = settings.autoSaveNotes,
+                onCheckedChange = onUpdateAutoSaveNotes
             )
             HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 8.dp))
             SettingToggleRow(
@@ -183,7 +175,7 @@ fun SettingsScreen(
             border = BorderStroke(1.dp, BorderSubtle)
         ) {
             Column(modifier = Modifier.padding(14.dp)) {
-                Text("About TinyFlow v1.0", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text("About TinyFlow v1.1", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = "Powered 100% on-device by Telegram's TinyASR (C API v$tinyAsrVersion, INT4 Zipformer + Silero VAD + tinypar). Licensed under Apache 2.0. Audio never leaves your device.",

@@ -41,4 +41,12 @@ object TinyAsrNative {
     )
 
     external fun nativeSessionFree(sessionHandle: Long)
+
+    // Sliding-window recorded file transcription API
+    external fun nativeFileNew(modelHandle: Long, lang: String, beam: Int): Long
+    external fun nativeFilePush(fileHandle: Long, pcm: FloatArray, count: Int)
+    external fun nativeFileFinish(fileHandle: Long)
+    external fun nativeFileNext(fileHandle: Long): String?
+    external fun nativeFileProgress(fileHandle: Long): Float
+    external fun nativeFileFree(fileHandle: Long)
 }

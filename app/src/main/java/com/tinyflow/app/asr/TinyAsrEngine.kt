@@ -149,6 +149,54 @@ class TinyAsrEngine {
         assembler.reset()
     }
 
+    /**
+     * Transcribes a recorded audio stream using TinyASR's sliding-window file decoder
+     * (~2–3 MiB audio RAM even for hour-long meetings).
+     */
+    suspend fun transcribeFileStream(
+        lang: String,
+        beam: Int,
+        pumpAudio: (onChunk: (FloatArray, Int) -> Unit) -> Unit,
+        onWordsJson: (String) -> Unit,
+        onProgress: (Float) -> Unit
+    ): Result<Unit> = withContext(dispatcher) {
+        val model = modelHandle
+        if (model == 0L) {
+            return@withContext Result.failure(IllegalStateException("Model not loaded"))
+        }
+        var fileHandle = 0L
+        try {
+            fileHandle = TinyAsrNative.nativeFileNew(model, lang, beam)
+            pumpAudio { pcm, count ->
+                TinyAsrNative.nativeFilePush(fileHandle, pcm, count)
+                while (true) {
+                    val json = TinyAsrNative.nativeFileNext(fileHandle) ?: break
+                    if (json.isNotBlank() && json != "[]") {
+                        onWordsJson(json)
+                    }
+                }
+                val prog = TinyAsrNative.nativeFileProgress(fileHandle)
+                if (prog >= 0f) onProgress(prog.coerceIn(0f, 1f))
+            }
+            TinyAsrNative.nativeFileFinish(fileHandle)
+            while (true) {
+                val json = TinyAsrNative.nativeFileNext(fileHandle) ?: break
+                if (json.isNotBlank() && json != "[]") {
+                    onWordsJson(json)
+                }
+            }
+            onProgress(1f)
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Log.e(TAG, "transcribeFileStream error", t)
+            Result.failure(t)
+        } finally {
+            if (fileHandle != 0L) {
+                TinyAsrNative.nativeFileFree(fileHandle)
+            }
+        }
+    }
+
     private fun closeSessionInternal() {
         val s = sessionHandle
         sessionHandle = 0L

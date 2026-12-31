@@ -315,3 +315,108 @@ Java_com_tinyflow_app_asr_TinyAsrNative_nativeSessionFree(
         tinyasr_session_free(s);
     }
 }
+
+/* ---- Recorded file transcription (bounded sliding window, ~2-3 MiB RAM) ---- */
+
+JNIEXPORT jlong JNICALL
+Java_com_tinyflow_app_asr_TinyAsrNative_nativeFileNew(
+    JNIEnv *env,
+    jobject thiz,
+    jlong model_handle,
+    jstring j_lang,
+    jint beam
+) {
+    tinyasr_models *m = (tinyasr_models *)(uintptr_t)model_handle;
+    if (m == NULL || j_lang == NULL) {
+        throw_runtime(env, "java/lang/IllegalArgumentException", "Model handle and language are required");
+        return 0;
+    }
+
+    const char *lang = (*env)->GetStringUTFChars(env, j_lang, NULL);
+    char err[512];
+    memset(err, 0, sizeof err);
+
+    tinyasr_file *f = tinyasr_file_new(
+        m,
+        lang,
+        (uint32_t)(beam < 0 ? 0 : beam),
+        err,
+        sizeof err
+    );
+
+    (*env)->ReleaseStringUTFChars(env, j_lang, lang);
+
+    if (f == NULL) {
+        LOGE("tinyasr_file_new failed: %s", err);
+        throw_runtime(env, "java/lang/IllegalStateException", err[0] ? err : "Failed to create TinyASR file decoder");
+        return 0;
+    }
+    return (jlong)(uintptr_t)f;
+}
+
+JNIEXPORT void JNICALL
+Java_com_tinyflow_app_asr_TinyAsrNative_nativeFilePush(
+    JNIEnv *env,
+    jobject thiz,
+    jlong file_handle,
+    jfloatArray j_pcm,
+    jint count
+) {
+    tinyasr_file *f = (tinyasr_file *)(uintptr_t)file_handle;
+    if (f == NULL || j_pcm == NULL || count <= 0) return;
+
+    jsize arr_len = (*env)->GetArrayLength(env, j_pcm);
+    size_t n = (size_t)(count < arr_len ? count : arr_len);
+
+    jfloat *pcm = (*env)->GetFloatArrayElements(env, j_pcm, NULL);
+    if (pcm == NULL) return;
+    tinyasr_file_push(f, pcm, n);
+    (*env)->ReleaseFloatArrayElements(env, j_pcm, pcm, JNI_ABORT);
+}
+
+JNIEXPORT void JNICALL
+Java_com_tinyflow_app_asr_TinyAsrNative_nativeFileFinish(
+    JNIEnv *env,
+    jobject thiz,
+    jlong file_handle
+) {
+    tinyasr_file *f = (tinyasr_file *)(uintptr_t)file_handle;
+    if (f != NULL) {
+        tinyasr_file_finish(f);
+    }
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_tinyflow_app_asr_TinyAsrNative_nativeFileNext(
+    JNIEnv *env,
+    jobject thiz,
+    jlong file_handle
+) {
+    tinyasr_file *f = (tinyasr_file *)(uintptr_t)file_handle;
+    if (f == NULL) return NULL;
+    const char *json = tinyasr_file_next(f);
+    if (json == NULL) return NULL;
+    return utf8_to_jstring(env, json);
+}
+
+JNIEXPORT jfloat JNICALL
+Java_com_tinyflow_app_asr_TinyAsrNative_nativeFileProgress(
+    JNIEnv *env,
+    jobject thiz,
+    jlong file_handle
+) {
+    tinyasr_file *f = (tinyasr_file *)(uintptr_t)file_handle;
+    return (jfloat)tinyasr_file_progress(f);
+}
+
+JNIEXPORT void JNICALL
+Java_com_tinyflow_app_asr_TinyAsrNative_nativeFileFree(
+    JNIEnv *env,
+    jobject thiz,
+    jlong file_handle
+) {
+    tinyasr_file *f = (tinyasr_file *)(uintptr_t)file_handle;
+    if (f != NULL) {
+        tinyasr_file_free(f);
+    }
+}

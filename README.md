@@ -1,43 +1,36 @@
-# TinyFlow (v1)
+# TinyFlow (v1.1)
 
-Offline, Wispr Flow–style Android voice dictation app powered by **Telegram's TinyASR** (quantized INT4 Zipformer + Silero VAD + `tinypar`).
+Offline, Wispr Flow–style Android voice dictation app & local meeting notes transcriber powered by **Telegram's TinyASR** (quantized INT4 Zipformer + Silero VAD + `tinypar`).
 
 ## Download APK (Direct Install)
-- **Latest Test Build:** [Download `TinyFlow-v1-debug.apk`](https://github.com/airstashed/TinyFlow/releases/latest/download/TinyFlow-v1-debug.apk)
+- **Latest Test Build (v1.1 — Play Protect–friendly):** [Download `TinyFlow-v1-debug.apk`](https://github.com/airstashed/TinyFlow/releases/latest/download/TinyFlow-v1-debug.apk)
 - **All Releases:** https://github.com/airstashed/TinyFlow/releases
 
-*(Open the link on your Android phone, tap the downloaded APK, and allow **Install unknown apps** if prompted. The APK is automatically rebuilt and published by GitHub Actions on every push to `main`, keeping git history clean without committing a 63 MB binary.)*
+> **Why v1.1 installs cleanly with Google Play Protect ON:** v1.1 removes `BIND_ACCESSIBILITY_SERVICE` and uses a dedicated **TinyFlow Voice Keyboard (`InputMethodService`)** plus the **Floating Bubble (Copy & Save to Notes)** instead—no more Play Protect fraud-protection hard block in India!
 
-## Features (v1)
-- **Floating Dictation Bubble + Accessibility Service**: Works over any app (WhatsApp, Gmail, Notes, Chrome, etc.), snaps to screen edges, optionally auto-shows only when a text box is focused, displays a live streaming pill, and auto-inserts finalized text with clipboard paste fallback.
-- **In-App Dictation Studio**: Animated mic orb reacting to live audio amplitude, real-time partial + committed streaming preview, second-pass polished transcript, raw-vs-cleaned diff toggle, Copy, Share, and Clear.
-- **Offline English Bundled + On-Demand 75-Language Downloader**: Ships `en-ru-uk.tzf.gz` (English, Russian, Ukrainian), `silero_vad.onnx.gz`, and `tinypar.tpar.gz` ready offline out of the box. Download any of the other 36 TinyASR packs (~30–38 MB each) directly from Hugging Face (`TelegramMessenger/TinyASR`).
-- **Smart Cleanup (Offline Post-Processing)**:
-  - Filler word removal (`um`, `uh`, `erm`, `hmm`, simple word stutters)
-  - Spoken punctuation (`comma`, `period`, `full stop`, `question mark`, `exclamation mark`, `colon`, `semicolon`, `new line`, `new paragraph`)
-  - Self-correction rules (`at 4 pm, actually 3 pm`, `on Tuesday, no wait Wednesday`, `scratch that`)
-  - Auto-capitalization repair
-- **Native TinyASR Rust + JNI Engine**: Compiled for `arm64-v8a` and `x86_64` with Android big-core thread pinning, UTF-8 safe JNI string conversion, and 16 KB page-size alignment.
+## What's New in v1.1
+- **Play Protect–friendly Voice Keyboard (`TinyFlow Voice Keyboard`):** Works inside *every* app (WhatsApp, Gmail, Teams chat, Notes, Chrome, and even banking/UPI apps) by switching keyboards and tapping **Tap to Speak**.
+- **Local Meeting Notes History (`Notes` tab):** Auto-saves every dictation, keyboard entry, floating bubble transcript, and imported audio transcript privately on-device with search, inline editing, word count, copy, share, and **Markdown (`.md`) export**.
+- **Offline Audio File Transcriber:** Pick any saved recording (`.wav`, `.m4a`, `.mp3`, `.aac`, `.ogg`, `.mp4`, etc.) from the **Notes** tab and transcribe it offline via TinyASR's bounded sliding-window `tinyasr_file_*` API (~2–3 MiB RAM even for hour-long meetings).
+- **Floating Dictation Bubble (Copy & Save):** Draggable edge-snapping overlay with live streaming preview pill; copies finalized text to clipboard and saves it straight to Notes.
+
+## Features
+- **Offline English Bundled + On-Demand 75-Language Downloader:** Bundles `en-ru-uk.tzf`, `silero_vad.onnx`, and `tinypar.tpar` offline in the APK, plus an on-demand downloader for all 37 TinyASR packs (~30–38 MB each) from Hugging Face (`TelegramMessenger/TinyASR`).
+- **Smart Cleanup (Offline Post-Processing):** Filler removal (`um`, `uh`, `erm`, `hmm`, stutters), spoken punctuation (`comma`, `period`, `question mark`, `new line`, `new paragraph`), self-corrections (`actually`, `no wait`, `scratch that`), and auto-capitalization.
+- **Native TinyASR Rust + JNI Engine:** Prebuilt for `arm64-v8a` and `x86_64` with Android big-core pinning and 16 KB ELF page alignment.
+
+## Notes on Teams / Google Meet / Calls on Android
+- Android OS blocks third-party apps from capturing the other caller's audio stream (`USAGE_VOICE_COMMUNICATION` / phone call audio).
+- **Best ways to use TinyFlow for meetings on Android:**
+  1. **In-person meetings:** Put your phone on the table and record/dictate into TinyFlow.
+  2. **Recorded meetings:** Export/save the meeting audio (`.mp4`/`.m4a`/`.mp3`) and tap **Transcribe File** in the **Notes** tab.
+  3. **Teams/Meet/WhatsApp chat:** Use **TinyFlow Voice Keyboard** to dictate messages cleanly offline.
 
 ## Build Instructions
-
-### 1. Rebuild TinyASR native libraries (optional — prebuilt `.a` libs are already included)
-```bash
-./scripts/build_tinyasr_android.sh
-```
-
-### 2. Run unit tests & build Debug APK
 ```bash
 gradle testDebugUnitTest assembleDebug
 ```
-The built APK is written to:
-`app/build/outputs/apk/debug/app-debug.apk`
-
-## First-Time App Setup on Android
-1. Grant **Microphone access**.
-2. Grant **Display over other apps** to enable the floating bubble.
-3. Enable **TinyFlow Dictation Insert** under *Settings → Accessibility* for automatic text-box detection and direct insertion.
-4. Toggle **Floating Dictation Bubble** on the Home tab and tap the bubble in any app!
+*(Prebuilt `libtinyasr.a` libraries are already included—no Rust toolchain required to build the APK.)*
 
 ## License & Attribution
 - TinyASR (`github.com/dkaraush/tinyasr` / `TelegramMessenger/TinyASR`): **Apache License 2.0**

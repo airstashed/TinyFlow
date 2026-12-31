@@ -1,14 +1,21 @@
 package com.tinyflow.app.service
 
 import android.content.Context
+import android.net.Uri
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.util.Log
+import com.tinyflow.app.asr.AudioFileDecoder
 import com.tinyflow.app.asr.AudioRecorder
 import com.tinyflow.app.asr.SmartTextProcessor
 import com.tinyflow.app.asr.TinyAsrEngine
+import com.tinyflow.app.asr.TranscriptAssembler
+import com.tinyflow.app.asr.TranscriptWord
+import com.tinyflow.app.data.NoteSource
+import com.tinyflow.app.data.NotesRepository
+import com.tinyflow.app.data.SavedNote
 import com.tinyflow.app.data.UserSettings
 import com.tinyflow.app.models.ModelManager
 import kotlinx.coroutines.CoroutineScope
@@ -53,13 +60,15 @@ data class DictationUiState(
 }
 
 /**
- * Coordinates AudioRecorder, TinyAsrEngine, and SmartTextProcessor as a single
- * shared state machine used by both MainActivity and the floating OverlayService.
+ * Coordinates AudioRecorder, AudioFileDecoder, TinyAsrEngine, SmartTextProcessor,
+ * and offline NotesRepository as a single shared state machine for MainActivity,
+ * OverlayService, and TinyFlowImeService.
  */
 class DictationController(
     private val context: Context,
     private val engine: TinyAsrEngine,
-    private val modelManager: ModelManager
+    private val modelManager: ModelManager,
+    private val notesRepository: NotesRepository
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val recorder = AudioRecorder()
@@ -67,9 +76,16 @@ class DictationController(
     private val _uiState = MutableStateFlow(DictationUiState())
     val uiState: StateFlow<DictationUiState> = _uiState.asStateFlow()
 
+    private val _fileProgress = MutableStateFlow<Float?>(null)
+    val fileProgress: StateFlow<Float?> = _fileProgress.asStateFlow()
+
+    private val _fileStatus = MutableStateFlow("")
+    val fileStatus: StateFlow<String> = _fileStatus.asStateFlow()
+
     private var audioChannel: Channel<Pair<FloatArray, Int>>? = null
     private var consumerJob: Job? = null
     private var activeSettings: UserSettings = UserSettings()
+    private var activeSource: NoteSource = NoteSource.DICTATION
     private var isStopping = false
 
     fun updateSettingsSnapshot(settings: UserSettings) {
@@ -92,12 +108,17 @@ class DictationController(
         )
     }
 
-    fun startDictation(fromOverlay: Boolean, settings: UserSettings = activeSettings) {
+    fun startDictation(
+        fromOverlay: Boolean,
+        source: NoteSource = if (fromOverlay) NoteSource.BUBBLE else NoteSource.DICTATION,
+        settings: UserSettings = activeSettings
+    ) {
         val current = _uiState.value.phase
         if (current == DictationPhase.LISTENING || current == DictationPhase.PREPARING || current == DictationPhase.PROCESSING) {
             return
         }
         activeSettings = settings
+        activeSource = source
         isStopping = false
 
         _uiState.value = DictationUiState(
@@ -161,9 +182,7 @@ class DictationController(
 
             recorder.start(
                 scope = scope,
-                onChunk = { pcm, count ->
-                    channel.trySend(pcm to count)
-                },
+                onChunk = { pcm, count -> channel.trySend(pcm to count) },
                 onAmplitude = { level ->
                     if (_uiState.value.phase == DictationPhase.LISTENING) {
                         _uiState.value = _uiState.value.copy(amplitude = level)
@@ -181,7 +200,10 @@ class DictationController(
         }
     }
 
-    fun stopAndFinalize(onFinalized: ((String) -> Unit)? = null) {
+    fun stopAndFinalize(
+        source: NoteSource = activeSource,
+        onFinalized: ((String) -> Unit)? = null
+    ) {
         if (isStopping) return
         val phase = _uiState.value.phase
         if (phase != DictationPhase.LISTENING && phase != DictationPhase.PREPARING) return
@@ -209,6 +231,16 @@ class DictationController(
                 val raw = finalSnap.fullText.ifBlank { finalSnap.committedText }
                 val cleaned = SmartTextProcessor.process(raw, activeSettings.toCleanupOptions())
 
+                var saved = false
+                if (cleaned.isNotBlank() && activeSettings.autoSaveNotes) {
+                    notesRepository.addNote(
+                        content = cleaned,
+                        source = source,
+                        language = activeSettings.activeLang
+                    )
+                    saved = true
+                }
+
                 _uiState.value = _uiState.value.copy(
                     phase = DictationPhase.DONE,
                     amplitude = 0f,
@@ -216,7 +248,11 @@ class DictationController(
                     partialText = "",
                     rawTranscript = raw,
                     finalTranscript = cleaned,
-                    statusNote = if (cleaned.isEmpty()) "No speech detected" else "Ready"
+                    statusNote = when {
+                        cleaned.isEmpty() -> "No speech detected"
+                        saved -> "Saved to Notes"
+                        else -> "Ready"
+                    }
                 )
                 onFinalized?.invoke(cleaned)
             } catch (t: Throwable) {
@@ -232,6 +268,88 @@ class DictationController(
         }
     }
 
+    /**
+     * Transcribes any local audio/video file (.wav, .m4a, .mp3, .mp4, etc.) completely offline
+     * using TinyASR's bounded sliding-window file API and saves the result to Notes.
+     */
+    fun transcribeAudioFile(
+        uri: Uri,
+        displayName: String,
+        settings: UserSettings = activeSettings,
+        onComplete: (Result<SavedNote>) -> Unit
+    ) {
+        if (_fileProgress.value != null) {
+            onComplete(Result.failure(IllegalStateException("Another file is already transcribing")))
+            return
+        }
+        _fileProgress.value = 0f
+        _fileStatus.value = "Preparing $displayName…"
+
+        scope.launch {
+            try {
+                val loadRes = ensureModelLoaded(settings)
+                if (loadRes.isFailure) {
+                    throw loadRes.exceptionOrNull() ?: IllegalStateException("Could not load TinyASR model")
+                }
+                val loadedLangs = loadRes.getOrNull().orEmpty()
+                val chosenLang = loadedLangs.firstOrNull { it.equals(settings.activeLang, ignoreCase = true) }
+                    ?: loadedLangs.firstOrNull()
+                    ?: settings.activeLang
+
+                val allWords = mutableListOf<TranscriptWord>()
+                _fileStatus.value = "Transcribing $displayName ($chosenLang)…"
+
+                val res = engine.transcribeFileStream(
+                    lang = chosenLang,
+                    beam = settings.beamWidth,
+                    pumpAudio = { emitChunk ->
+                        AudioFileDecoder.decodeTo16kMono(
+                            context = context,
+                            uri = uri,
+                            onChunk = emitChunk,
+                            onDecodeProgress = { p ->
+                                _fileProgress.value = p.coerceIn(0f, 0.99f)
+                            }
+                        )
+                    },
+                    onWordsJson = { json ->
+                        allWords.addAll(TranscriptAssembler.parseWordsArrayJson(json))
+                    },
+                    onProgress = { p ->
+                        if (p > 0f) _fileProgress.value = p
+                    }
+                )
+
+                if (res.isFailure) {
+                    throw res.exceptionOrNull() ?: IllegalStateException("File transcription failed")
+                }
+
+                val raw = TranscriptAssembler.formatWords(allWords)
+                val cleaned = SmartTextProcessor.process(raw, settings.toCleanupOptions())
+                if (cleaned.isBlank()) {
+                    throw IllegalStateException("No speech detected in audio file")
+                }
+
+                val cleanTitle = displayName.substringBeforeLast('.').ifBlank { "Audio Transcript" }
+                val note = notesRepository.addNote(
+                    content = cleaned,
+                    source = NoteSource.AUDIO_FILE,
+                    language = chosenLang,
+                    titleOverride = cleanTitle
+                ) ?: throw IllegalStateException("Could not save note")
+
+                _fileStatus.value = "Saved transcript: $cleanTitle"
+                _fileProgress.value = null
+                onComplete(Result.success(note))
+            } catch (t: Throwable) {
+                Log.e(TAG, "transcribeAudioFile error", t)
+                _fileStatus.value = t.message ?: "Transcription failed"
+                _fileProgress.value = null
+                onComplete(Result.failure(t))
+            }
+        }
+    }
+
     fun cancelDictation() {
         isStopping = false
         recorder.stop()
@@ -239,19 +357,13 @@ class DictationController(
         audioChannel = null
         consumerJob?.cancel()
         consumerJob = null
-        scope.launch {
-            engine.cancelSession()
-        }
+        scope.launch { engine.cancelSession() }
         _uiState.value = DictationUiState(phase = DictationPhase.IDLE)
     }
 
     fun clearTranscript() {
         if (_uiState.value.phase == DictationPhase.LISTENING) return
         _uiState.value = DictationUiState(phase = DictationPhase.IDLE)
-    }
-
-    fun setStatusNote(note: String) {
-        _uiState.value = _uiState.value.copy(statusNote = note)
     }
 
     private fun vibrateTick(durationMs: Long) {

@@ -82,7 +82,7 @@ fun HomeScreen(
     dictation: DictationUiState,
     hasMicPermission: Boolean,
     hasOverlayPermission: Boolean,
-    isAccessibilityEnabled: Boolean,
+    isKeyboardEnabled: Boolean,
     isOverlayRunning: Boolean,
     onMicToggle: () -> Unit,
     onCopy: (String) -> Unit,
@@ -92,13 +92,14 @@ fun HomeScreen(
     onToggleOverlay: (Boolean) -> Unit,
     onRequestMic: () -> Unit,
     onOpenOverlaySettings: () -> Unit,
-    onOpenAccessibilitySettings: () -> Unit
+    onOpenKeyboardSettings: () -> Unit,
+    onPickKeyboard: () -> Unit
 ) {
     var showRaw by remember { mutableStateOf(false) }
     val scroll = rememberScrollState()
 
     val langLabel = ModelCatalog.findLanguageLabel(settings.activePack, settings.activeLang)
-    val allPermissionsReady = hasMicPermission && hasOverlayPermission && isAccessibilityEnabled
+    val allPermissionsReady = hasMicPermission && hasOverlayPermission && isKeyboardEnabled
 
     Column(
         modifier = Modifier
@@ -181,17 +182,16 @@ fun HomeScreen(
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Floating Dictation Bubble",
+                            text = "Floating Bubble & Keyboard",
                             color = TextPrimary,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 15.sp
                         )
                         Text(
                             text = if (isOverlayRunning) {
-                                if (isAccessibilityEnabled) "Active over apps • Auto-inserts text"
-                                else "Active over apps • Copies to clipboard"
+                                "Bubble active • Copies & saves to Notes"
                             } else {
-                                "Dictate into WhatsApp, Gmail, Notes & any app"
+                                "Play Protect–friendly • Works in WhatsApp, Teams & Notes"
                             },
                             color = TextSecondary,
                             fontSize = 12.sp
@@ -207,6 +207,18 @@ fun HomeScreen(
                     )
                 }
 
+                if (isKeyboardEnabled) {
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = onPickKeyboard,
+                        modifier = Modifier.fillMaxWidth(),
+                        border = BorderStroke(1.dp, BrandCyan.copy(alpha = 0.45f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = BrandCyan)
+                    ) {
+                        Text("Switch to TinyFlow Voice Keyboard", fontSize = 12.5.sp)
+                    }
+                }
+
                 AnimatedVisibility(visible = !allPermissionsReady) {
                     Column(
                         modifier = Modifier.padding(top = 12.dp),
@@ -219,16 +231,16 @@ fun HomeScreen(
                             onClick = onRequestMic
                         )
                         PermissionRow(
-                            title = "Display over other apps",
-                            subtitle = "Shows the draggable floating mic bubble",
-                            granted = hasOverlayPermission,
-                            onClick = onOpenOverlaySettings
+                            title = "TinyFlow Voice Keyboard",
+                            subtitle = "Inserts text directly in any app (no Accessibility needed)",
+                            granted = isKeyboardEnabled,
+                            onClick = onOpenKeyboardSettings
                         )
                         PermissionRow(
-                            title = "Accessibility service",
-                            subtitle = "Detects text fields & inserts speech-to-text",
-                            granted = isAccessibilityEnabled,
-                            onClick = onOpenAccessibilitySettings
+                            title = "Display over other apps",
+                            subtitle = "Optional floating bubble (copies & saves to Notes)",
+                            granted = hasOverlayPermission,
+                            onClick = onOpenOverlaySettings
                         )
                     }
                 }

@@ -136,6 +136,34 @@ class TranscriptAssembler {
     }
 
     companion object {
+        /**
+         * Parses a JSON array of word objects returned by tinyasr_file_next().
+         */
+        fun parseWordsArrayJson(json: String): List<TranscriptWord> {
+            val trimmed = json.trim()
+            if (trimmed.isEmpty() || trimmed == "[]") return emptyList()
+            return try {
+                val arr = JSONArray(trimmed)
+                val list = ArrayList<TranscriptWord>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val text = obj.optString("text", "")
+                    if (text.isEmpty()) continue
+                    list.add(
+                        TranscriptWord(
+                            text = text,
+                            start = obj.optDouble("start", 0.0),
+                            end = obj.optDouble("end", 0.0),
+                            join = obj.optBoolean("join", false)
+                        )
+                    )
+                }
+                list
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+
         fun formatWords(words: List<TranscriptWord>): String {
             if (words.isEmpty()) return ""
             val sb = StringBuilder()

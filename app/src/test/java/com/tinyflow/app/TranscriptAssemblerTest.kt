@@ -48,4 +48,12 @@ class TranscriptAssemblerTest {
         )
         assertEquals("你好！", s.fullText)
     }
+
+    @Test
+    fun parsesFileWordsArrayJson() {
+        val words = TranscriptAssembler.parseWordsArrayJson(
+            """[{"text":"Meeting","start":0.0,"end":0.4},{"text":"notes.","start":0.45,"end":0.8},{"text":"\n\n","start":0.8,"end":0.8,"join":true},{"text":"Action","start":1.0,"end":1.4},{"text":"items.","start":1.4,"end":1.8}]"""
+        )
+        assertEquals("Meeting notes.\n\nAction items.", TranscriptAssembler.formatWords(words))
+    }
 }

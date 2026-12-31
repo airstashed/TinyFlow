@@ -28,6 +28,7 @@ data class UserSettings(
     val showBubbleOnlyInTextField: Boolean = true,
     val hapticFeedback: Boolean = true,
     val autoPasteFallback: Boolean = true,
+    val autoSaveNotes: Boolean = true,
     val threads: Int = 0 // 0 = auto big-core pin
 ) {
     fun toCleanupOptions(): SmartCleanupOptions = SmartCleanupOptions(
@@ -54,6 +55,7 @@ class AppPreferences(private val context: Context) {
         val BUBBLE_ONLY_TEXT = booleanPreferencesKey("bubble_only_text")
         val HAPTIC = booleanPreferencesKey("haptic")
         val AUTO_PASTE = booleanPreferencesKey("auto_paste")
+        val AUTO_SAVE_NOTES = booleanPreferencesKey("auto_save_notes")
         val THREADS = intPreferencesKey("threads")
     }
 
@@ -68,9 +70,10 @@ class AppPreferences(private val context: Context) {
             selfCorrection = prefs[Keys.SELF_CORRECTION] ?: true,
             autoCapitalize = prefs[Keys.AUTO_CAP] ?: true,
             overlayEnabled = prefs[Keys.OVERLAY_ENABLED] ?: false,
-            showBubbleOnlyInTextField = prefs[Keys.BUBBLE_ONLY_TEXT] ?: true,
+            showBubbleOnlyInTextField = prefs[Keys.BUBBLE_ONLY_TEXT] ?: false,
             hapticFeedback = prefs[Keys.HAPTIC] ?: true,
             autoPasteFallback = prefs[Keys.AUTO_PASTE] ?: true,
+            autoSaveNotes = prefs[Keys.AUTO_SAVE_NOTES] ?: true,
             threads = prefs[Keys.THREADS] ?: 0
         )
     }
@@ -120,6 +123,10 @@ class AppPreferences(private val context: Context) {
 
     suspend fun setAutoPasteFallback(enabled: Boolean) {
         context.dataStore.edit { it[Keys.AUTO_PASTE] = enabled }
+    }
+
+    suspend fun setAutoSaveNotes(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_SAVE_NOTES] = enabled }
     }
 
     suspend fun setThreads(threads: Int) {
