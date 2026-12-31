@@ -2,6 +2,12 @@
 
 Offline, Wispr Flow–style Android voice dictation app powered by **Telegram's TinyASR** (quantized INT4 Zipformer + Silero VAD + `tinypar`).
 
+## Download APK (Direct Install)
+- **Latest Test Build:** [Download `TinyFlow-v1-debug.apk`](https://github.com/airstashed/TinyFlow/releases/latest/download/TinyFlow-v1-debug.apk)
+- **All Releases:** https://github.com/airstashed/TinyFlow/releases
+
+*(Open the link on your Android phone, tap the downloaded APK, and allow **Install unknown apps** if prompted. The APK is automatically rebuilt and published by GitHub Actions on every push to `main`, keeping git history clean without committing a 63 MB binary.)*
+
 ## Features (v1)
 - **Floating Dictation Bubble + Accessibility Service**: Works over any app (WhatsApp, Gmail, Notes, Chrome, etc.), snaps to screen edges, optionally auto-shows only when a text box is focused, displays a live streaming pill, and auto-inserts finalized text with clipboard paste fallback.
 - **In-App Dictation Studio**: Animated mic orb reacting to live audio amplitude, real-time partial + committed streaming preview, second-pass polished transcript, raw-vs-cleaned diff toggle, Copy, Share, and Clear.

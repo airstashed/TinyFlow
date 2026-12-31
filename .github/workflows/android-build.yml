@@ -7,6 +7,9 @@ on:
     branches: [ main ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -36,9 +39,26 @@ jobs:
       - name: Run unit tests & build Debug APK
         run: gradle testDebugUnitTest assembleDebug --no-daemon
 
+      - name: Prepare APK filename
+        run: cp app/build/outputs/apk/debug/app-debug.apk TinyFlow-v1-debug.apk
+
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: TinyFlow-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: TinyFlow-v1-debug.apk
           retention-days: 30
+
+      - name: Publish APK to GitHub Release (latest)
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v1.0.0"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" TinyFlow-v1-debug.apk --clobber
+          else
+            gh release create "$TAG" TinyFlow-v1-debug.apk \
+              --title "TinyFlow v1.0.0 (Debug Test Build)" \
+              --notes "Direct APK download for TinyFlow v1 powered by Telegram TinyASR (INT4 Zipformer + Silero VAD + tinypar)."
+          fi
