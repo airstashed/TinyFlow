@@ -1,18 +1,26 @@
 package com.tinyflow.app.asr
 
+data class VoiceSnippet(
+    val trigger: String,
+    val expansion: String
+)
+
 data class SmartCleanupOptions(
     val enabled: Boolean = true,
     val removeFillers: Boolean = true,
     val spokenPunctuation: Boolean = true,
     val selfCorrection: Boolean = true,
-    val autoCapitalize: Boolean = true
+    val formatLists: Boolean = true,
+    val autoCapitalize: Boolean = true,
+    val snippets: List<VoiceSnippet> = emptyList()
 )
 
 /**
  * Wispr Flow–style deterministic post-processor applied on top of TinyASR's
  * native punctuation and capitalization.
  *
- * Designed to be fast, predictable, offline, and safe for everyday dictation.
+ * Includes filler removal, spoken punctuation, self-correction rules,
+ * auto-formatted numbered lists, and custom voice snippet expansions.
  */
 object SmartTextProcessor {
 
@@ -24,7 +32,6 @@ object SmartTextProcessor {
         """(?i)(?:^|(?<=[\s,]))(?:you know|sort of like|kind of like)(?=[,]\s|\s+(?:uh|um|er))[,]?"""
     )
 
-    // Simple spoken punctuation commands (English)
     private val spokenCommands: List<Pair<Regex, String>> = listOf(
         Regex("""(?i)\bnew paragraph\b[.,!?]?""") to "\n\n",
         Regex("""(?i)\bnew line\b[.,!?]?""") to "\n",
@@ -36,50 +43,76 @@ object SmartTextProcessor {
         Regex("""(?i)[,]?\s*\bsemicolon\b[.,!?]?""") to ";",
         Regex("""(?i)[,]?\s*\bcolon\b[.,!?]?""") to ":",
         Regex("""(?i)[,]?\s*\bopen parenthesis\b""") to " (",
-        Regex("""(?i)\s*\bclose parenthesis\b""") to ")",
+        Regex("""(?i)\s*\bclose parenthesis\b""") to ")"
     )
 
-    // Self-correction for time/number/value replacements like "at 4 pm, actually 3 pm"
     private val timeCorrectionRegex = Regex(
         """(?i)(\b\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)?)\s*[,;.]?\s*(?:actually|no wait|sorry|i mean)\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)?)"""
     )
 
-    // Day-of-week replacement like "on Tuesday, actually Wednesday"
     private val dayCorrectionRegex = Regex(
         """(?i)\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow|yesterday)\b\s*[,;.]?\s*(?:actually|no wait|sorry|i mean)\s+\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow|yesterday)\b"""
     )
 
-    // "scratch that" deletes the immediately preceding clause/sentence
     private val scratchThatRegex = Regex(
         """(?i)(?:[^.!?\n]+[,;:]?\s*)\bscratch that\b[.,!?]?"""
     )
 
-    // Repeated word stutter removal ("the the" -> "the", "I I" -> "I")
     private val stutterRegex = Regex(
         """(?i)\b([a-z]{1,12})\s+\1\b"""
     )
 
+    private val spokenWordNumbers = mapOf(
+        "one" to 1,
+        "two" to 2,
+        "three" to 3,
+        "four" to 4,
+        "five" to 5,
+        "six" to 6,
+        "seven" to 7,
+        "eight" to 8,
+        "nine" to 9
+    )
+
+    private val numberWordPrefixRegex = Regex(
+        """(?i)\bnumber\s+(one|two|three|four|five|six|seven|eight|nine)\b[,.:)]?"""
+    )
+
+    // Matches inline "1. ... 2. ..." or "1) ... 2) ..." sequences
+    private val inlineListMarkerRegex = Regex("""(?<!\S)(\d)[.)]\s+""")
+
     fun process(raw: String, options: SmartCleanupOptions = SmartCleanupOptions()): String {
-        if (!options.enabled || raw.isBlank()) return raw.trim()
+        if (raw.isBlank()) return raw.trim()
 
         var text = raw.trim()
 
-        if (options.selfCorrection) {
-            text = applySelfCorrections(text)
+        if (options.enabled) {
+            if (options.selfCorrection) {
+                text = applySelfCorrections(text)
+            }
+
+            if (options.spokenPunctuation) {
+                text = applySpokenPunctuation(text)
+            }
+
+            if (options.removeFillers) {
+                text = removeFillers(text)
+            }
+
+            if (options.formatLists) {
+                text = formatNumberedLists(text)
+            }
+
+            text = normalizeWhitespaceAndPunctuation(text)
+
+            if (options.autoCapitalize) {
+                text = fixCapitalization(text)
+            }
         }
 
-        if (options.spokenPunctuation) {
-            text = applySpokenPunctuation(text)
-        }
-
-        if (options.removeFillers) {
-            text = removeFillers(text)
-        }
-
-        text = normalizeWhitespaceAndPunctuation(text)
-
-        if (options.autoCapitalize) {
-            text = fixCapitalization(text)
+        // Apply custom voice snippets after cleanup so triggers match cleanly
+        if (options.snippets.isNotEmpty()) {
+            text = applySnippets(text, options.snippets)
         }
 
         return text.trim()
@@ -87,7 +120,6 @@ object SmartTextProcessor {
 
     private fun applySelfCorrections(input: String): String {
         var text = input
-        // Handle "scratch that" iteratively
         repeat(3) {
             val next = scratchThatRegex.replace(text, "")
             if (next == text) return@repeat
@@ -114,26 +146,81 @@ object SmartTextProcessor {
         return text
     }
 
+    /**
+     * Converts spoken inline numbered lists like:
+     * "Going to the store for 1. Apples 2. Bananas 3. Oranges"
+     * or "number one apples number two bananas number three oranges"
+     * into clean multiline numbered lists.
+     */
+    private fun formatNumberedLists(input: String): String {
+        // Normalize "number one ..." -> "1. ..." only when >= 2 markers appear
+        val spokenMatches = numberWordPrefixRegex.findAll(input).toList()
+        var working = if (spokenMatches.size >= 2) {
+            val nums = spokenMatches.mapNotNull { spokenWordNumbers[it.groupValues[1].lowercase()] }
+            if (nums.size >= 2 && nums[0] == 1 && nums[1] == 2) {
+                numberWordPrefixRegex.replace(input) { m ->
+                    val n = spokenWordNumbers[m.groupValues[1].lowercase()] ?: return@replace m.value
+                    "$n. "
+                }
+            } else input
+        } else {
+            input
+        }
+
+        val markers = inlineListMarkerRegex.findAll(working).toList()
+        if (markers.size < 2) return input
+
+        // Require sequential numbering starting from 1 (1, 2, ...)
+        val numbers = markers.mapNotNull { it.groupValues[1].toIntOrNull() }
+        if (numbers.size < 2 || numbers[0] != 1 || numbers[1] != 2) return input
+
+        val sb = StringBuilder()
+        val lead = working.substring(0, markers[0].range.first).trim().trimEnd(',', ';', '.')
+        if (lead.isNotEmpty()) {
+            sb.append(if (lead.endsWith(":")) lead else "$lead:")
+            sb.append('\n')
+        }
+
+        for (i in markers.indices) {
+            val marker = markers[i]
+            val itemStart = marker.range.last + 1
+            val itemEnd = if (i + 1 < markers.size) markers[i + 1].range.first else working.length
+            val itemText = working.substring(itemStart, itemEnd).trim().trimEnd(',', ';', '.')
+            if (itemText.isEmpty()) continue
+            if (i > 0) sb.append('\n')
+            val num = marker.groupValues[1]
+            val capItem = itemText.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+            sb.append("$num. $capItem")
+        }
+
+        return sb.toString()
+    }
+
+    private fun applySnippets(input: String, snippets: List<VoiceSnippet>): String {
+        var text = input
+        val sorted = snippets
+            .filter { it.trigger.isNotBlank() && it.expansion.isNotEmpty() }
+            .sortedByDescending { it.trigger.length }
+
+        for (snippet in sorted) {
+            val escaped = Regex.escape(snippet.trigger.trim())
+            val pattern = Regex("""(?i)(?<![A-Za-z0-9])$escaped(?![A-Za-z0-9])""")
+            text = pattern.replace(text, Regex.escapeReplacement(snippet.expansion))
+        }
+        return text
+    }
+
     private fun normalizeWhitespaceAndPunctuation(input: String): String {
         var text = input
-        // Collapse horizontal spaces (preserve newlines)
         text = text.replace(Regex("""[ \t]{2,}"""), " ")
-        // Remove space before punctuation
         text = text.replace(Regex("""[ \t]+([.,!?;:])"""), "$1")
-        // Ensure space after punctuation when followed by a word character
         text = text.replace(Regex("""([.,!?;:])([A-Za-z0-9])"""), "$1 $2")
-        // Collapse duplicate commas/periods produced by removals
         text = text.replace(Regex(""",{2,}"""), ",")
         text = text.replace(Regex("""\s*,\s*([.!?])"""), "$1")
-        // Clean lines around newlines
         text = text.replace(Regex("""[ \t]*\n[ \t]*"""), "\n")
-        // Max 2 consecutive newlines
         text = text.replace(Regex("""\n{3,}"""), "\n\n")
-        // Strip leading stray comma/period/space left after filler removal
         text = text.replace(Regex("""^[,;:\s]+"""), "")
-        // Clean leading punctuation right after a newline (without collapsing \n\n)
         text = text.replace(Regex("""\n[,;: \t]+"""), "\n")
-        // Ensure trailing space inside parens is clean
         text = text.replace(Regex("""\(\s+"""), "(")
         text = text.replace(Regex("""\s+\)"""), ")")
         return text
@@ -154,7 +241,6 @@ object SmartTextProcessor {
                 capitalizeNext = false
             }
         }
-        // Fix standalone lowercase "i"
         return sb.toString().replace(Regex("""(?<=^|[\s(\["'])i(?=$|[\s.,!?;:)'"])"""), "I")
     }
 }

@@ -131,7 +131,7 @@ private fun TinyFlowRoot(app: TinyFlowApp) {
     var selectedTab by remember { mutableStateOf(AppTab.HOME) }
     var hasMicPermission by remember { mutableStateOf(hasPermission(context, Manifest.permission.RECORD_AUDIO)) }
     var hasOverlayPermission by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
-    var isKeyboardEnabled by remember { mutableStateOf(isTinyFlowImeEnabled(context)) }
+    var isInserterReady by remember { mutableStateOf(com.tinyflow.app.service.OverlayTextInserter.isReady(context)) }
     var isOverlayRunning by remember { mutableStateOf(OverlayService.isRunning) }
     var storageMb by remember { mutableStateOf(app.modelManager.installedSizeMb()) }
     var reloadCounter by remember { mutableIntStateOf(0) }
@@ -178,7 +178,7 @@ private fun TinyFlowRoot(app: TinyFlowApp) {
             if (event == Lifecycle.Event.ON_RESUME) {
                 hasMicPermission = hasPermission(context, Manifest.permission.RECORD_AUDIO)
                 hasOverlayPermission = Settings.canDrawOverlays(context)
-                isKeyboardEnabled = isTinyFlowImeEnabled(context)
+                isInserterReady = com.tinyflow.app.service.OverlayTextInserter.isReady(context)
                 isOverlayRunning = OverlayService.isRunning
                 storageMb = app.modelManager.installedSizeMb()
             }
@@ -260,7 +260,7 @@ private fun TinyFlowRoot(app: TinyFlowApp) {
                     notes = notes,
                     hasMicPermission = hasMicPermission,
                     hasOverlayPermission = hasOverlayPermission,
-                    isKeyboardEnabled = isKeyboardEnabled,
+                    isInserterReady = isInserterReady,
                     isOverlayRunning = isOverlayRunning,
                     onMicToggle = {
                         if (!hasMicPermission) {
@@ -307,8 +307,8 @@ private fun TinyFlowRoot(app: TinyFlowApp) {
                     },
                     onRequestMic = { micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
                     onOpenOverlaySettings = { openOverlaySettings(context) },
-                    onOpenKeyboardSettings = {
-                        context.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+                    onOpenInserterSettings = {
+                        com.tinyflow.app.service.OverlayTextInserter.openSettings(context)
                     }
                 )
 
@@ -378,7 +378,15 @@ private fun TinyFlowRoot(app: TinyFlowApp) {
                     onUpdateRemoveFillers = { v -> scope.launch { app.preferences.setRemoveFillers(v) } },
                     onUpdateSpokenPunctuation = { v -> scope.launch { app.preferences.setSpokenPunctuation(v) } },
                     onUpdateSelfCorrection = { v -> scope.launch { app.preferences.setSelfCorrection(v) } },
+                    onUpdateFormatLists = { v -> scope.launch { app.preferences.setFormatLists(v) } },
                     onUpdateAutoCapitalize = { v -> scope.launch { app.preferences.setAutoCapitalize(v) } },
+                    onUpdateCustomVocabulary = { v ->
+                        scope.launch {
+                            app.preferences.setCustomVocabulary(v)
+                            Toast.makeText(context, "Vocabulary saved", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onUpdateSnippets = { list -> scope.launch { app.preferences.setSnippets(list) } },
                     onUpdateAutoSaveNotes = { v -> scope.launch { app.preferences.setAutoSaveNotes(v) } },
                     onUpdateHaptic = { v -> scope.launch { app.preferences.setHapticFeedback(v) } },
                     onUpdateBeam = { v -> scope.launch { app.preferences.setBeamWidth(v) } },

@@ -9,9 +9,12 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.tinyflow.app.asr.SmartCleanupOptions
+import com.tinyflow.app.asr.VoiceSnippet
 import com.tinyflow.app.models.ModelCatalog
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "tinyflow_prefs")
 
@@ -23,11 +26,12 @@ data class UserSettings(
     val removeFillers: Boolean = true,
     val spokenPunctuation: Boolean = true,
     val selfCorrection: Boolean = true,
+    val formatLists: Boolean = true,
     val autoCapitalize: Boolean = true,
+    val customVocabulary: String = "",
+    val snippets: List<VoiceSnippet> = emptyList(),
     val overlayEnabled: Boolean = false,
-    val showBubbleOnlyInTextField: Boolean = true,
     val hapticFeedback: Boolean = true,
-    val autoPasteFallback: Boolean = true,
     val autoSaveNotes: Boolean = true,
     val threads: Int = 0 // 0 = auto big-core pin
 ) {
@@ -36,7 +40,9 @@ data class UserSettings(
         removeFillers = removeFillers,
         spokenPunctuation = spokenPunctuation,
         selfCorrection = selfCorrection,
-        autoCapitalize = autoCapitalize
+        formatLists = formatLists,
+        autoCapitalize = autoCapitalize,
+        snippets = snippets
     )
 }
 
@@ -50,11 +56,12 @@ class AppPreferences(private val context: Context) {
         val REMOVE_FILLERS = booleanPreferencesKey("remove_fillers")
         val SPOKEN_PUNCT = booleanPreferencesKey("spoken_punct")
         val SELF_CORRECTION = booleanPreferencesKey("self_correction")
+        val FORMAT_LISTS = booleanPreferencesKey("format_lists")
         val AUTO_CAP = booleanPreferencesKey("auto_cap")
+        val CUSTOM_VOCAB = stringPreferencesKey("custom_vocab")
+        val SNIPPETS_JSON = stringPreferencesKey("snippets_json")
         val OVERLAY_ENABLED = booleanPreferencesKey("overlay_enabled")
-        val BUBBLE_ONLY_TEXT = booleanPreferencesKey("bubble_only_text")
         val HAPTIC = booleanPreferencesKey("haptic")
-        val AUTO_PASTE = booleanPreferencesKey("auto_paste")
         val AUTO_SAVE_NOTES = booleanPreferencesKey("auto_save_notes")
         val THREADS = intPreferencesKey("threads")
     }
@@ -68,11 +75,12 @@ class AppPreferences(private val context: Context) {
             removeFillers = prefs[Keys.REMOVE_FILLERS] ?: true,
             spokenPunctuation = prefs[Keys.SPOKEN_PUNCT] ?: true,
             selfCorrection = prefs[Keys.SELF_CORRECTION] ?: true,
+            formatLists = prefs[Keys.FORMAT_LISTS] ?: true,
             autoCapitalize = prefs[Keys.AUTO_CAP] ?: true,
+            customVocabulary = prefs[Keys.CUSTOM_VOCAB] ?: "",
+            snippets = parseSnippets(prefs[Keys.SNIPPETS_JSON]),
             overlayEnabled = prefs[Keys.OVERLAY_ENABLED] ?: false,
-            showBubbleOnlyInTextField = prefs[Keys.BUBBLE_ONLY_TEXT] ?: false,
             hapticFeedback = prefs[Keys.HAPTIC] ?: true,
-            autoPasteFallback = prefs[Keys.AUTO_PASTE] ?: true,
             autoSaveNotes = prefs[Keys.AUTO_SAVE_NOTES] ?: true,
             threads = prefs[Keys.THREADS] ?: 0
         )
@@ -105,24 +113,28 @@ class AppPreferences(private val context: Context) {
         context.dataStore.edit { it[Keys.SELF_CORRECTION] = enabled }
     }
 
+    suspend fun setFormatLists(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.FORMAT_LISTS] = enabled }
+    }
+
     suspend fun setAutoCapitalize(enabled: Boolean) {
         context.dataStore.edit { it[Keys.AUTO_CAP] = enabled }
+    }
+
+    suspend fun setCustomVocabulary(vocab: String) {
+        context.dataStore.edit { it[Keys.CUSTOM_VOCAB] = vocab.trim() }
+    }
+
+    suspend fun setSnippets(snippets: List<VoiceSnippet>) {
+        context.dataStore.edit { it[Keys.SNIPPETS_JSON] = encodeSnippets(snippets) }
     }
 
     suspend fun setOverlayEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.OVERLAY_ENABLED] = enabled }
     }
 
-    suspend fun setShowBubbleOnlyInTextField(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.BUBBLE_ONLY_TEXT] = enabled }
-    }
-
     suspend fun setHapticFeedback(enabled: Boolean) {
         context.dataStore.edit { it[Keys.HAPTIC] = enabled }
-    }
-
-    suspend fun setAutoPasteFallback(enabled: Boolean) {
-        context.dataStore.edit { it[Keys.AUTO_PASTE] = enabled }
     }
 
     suspend fun setAutoSaveNotes(enabled: Boolean) {
@@ -131,5 +143,37 @@ class AppPreferences(private val context: Context) {
 
     suspend fun setThreads(threads: Int) {
         context.dataStore.edit { it[Keys.THREADS] = threads.coerceIn(0, 8) }
+    }
+
+    private fun parseSnippets(json: String?): List<VoiceSnippet> {
+        if (json.isNullOrBlank()) return emptyList()
+        return try {
+            val arr = JSONArray(json)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val trigger = obj.optString("trigger", "").trim()
+                    val expansion = obj.optString("expansion", "")
+                    if (trigger.isNotEmpty() && expansion.isNotEmpty()) {
+                        add(VoiceSnippet(trigger, expansion))
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun encodeSnippets(list: List<VoiceSnippet>): String {
+        val arr = JSONArray()
+        list.forEach { s ->
+            arr.put(
+                JSONObject().apply {
+                    put("trigger", s.trigger.trim())
+                    put("expansion", s.expansion)
+                }
+            )
+        }
+        return arr.toString()
     }
 }

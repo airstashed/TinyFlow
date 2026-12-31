@@ -105,7 +105,8 @@ class TinyAsrEngine {
     suspend fun startSession(
         lang: String,
         beam: Int = 4,
-        lowCpu: Boolean = false
+        lowCpu: Boolean = false,
+        contextVocabulary: String? = null
     ): Result<Unit> = withContext(dispatcher) {
         if (modelHandle == 0L) {
             return@withContext Result.failure(IllegalStateException("Model not loaded"))
@@ -113,12 +114,24 @@ class TinyAsrEngine {
         try {
             closeSessionInternal()
             assembler.reset()
-            sessionHandle = TinyAsrNative.nativeSessionNew(
+            val handle = TinyAsrNative.nativeSessionNew(
                 modelHandle = modelHandle,
                 lang = lang,
                 beam = beam,
                 lowCpu = lowCpu
             )
+            val cleanedVocab = contextVocabulary
+                ?.lineSequence()
+                ?.flatMap { it.split(',') }
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.joinToString(", ")
+                ?.takeIf { it.isNotEmpty() }
+            if (cleanedVocab != null) {
+                TinyAsrNative.nativeSessionSetContext(handle, cleanedVocab, null, null, 0f)
+                Log.i(TAG, "Applied TinyASR context biasing: $cleanedVocab")
+            }
+            sessionHandle = handle
             Result.success(Unit)
         } catch (t: Throwable) {
             Log.e(TAG, "startSession failed for lang=$lang", t)

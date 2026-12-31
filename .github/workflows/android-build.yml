@@ -36,29 +36,38 @@ jobs:
         with:
           gradle-version: '8.8'
 
-      - name: Run unit tests & build Debug APK
-        run: gradle testDebugUnitTest assembleDebug --no-daemon
+      - name: Run unit tests & build both APK flavors (safe + directInsert)
+        run: gradle testSafeDebugUnitTest assembleSafeDebug assembleDirectInsertDebug --no-daemon
 
-      - name: Prepare APK filename
-        run: cp app/build/outputs/apk/debug/app-debug.apk TinyFlow-v1-debug.apk
+      - name: Prepare APK filenames
+        run: |
+          cp app/build/outputs/apk/safe/debug/app-safe-debug.apk TinyFlow-safe-debug.apk
+          cp app/build/outputs/apk/safe/debug/app-safe-debug.apk TinyFlow-v1-debug.apk
+          cp app/build/outputs/apk/directInsert/debug/app-directInsert-debug.apk TinyFlow-direct-insert-debug.apk
 
-      - name: Upload Debug APK artifact
+      - name: Upload Debug APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: TinyFlow-debug-apk
-          path: TinyFlow-v1-debug.apk
+          name: TinyFlow-debug-apks
+          path: |
+            TinyFlow-safe-debug.apk
+            TinyFlow-direct-insert-debug.apk
           retention-days: 30
 
-      - name: Publish APK to GitHub Release (latest)
+      - name: Publish APKs to GitHub Release (latest)
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v1.0.0"
+          TAG="v1.3.0"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" TinyFlow-v1-debug.apk --clobber
+            gh release upload "$TAG" TinyFlow-safe-debug.apk TinyFlow-direct-insert-debug.apk TinyFlow-v1-debug.apk --clobber
           else
-            gh release create "$TAG" TinyFlow-v1-debug.apk \
-              --title "TinyFlow v1.0.0 (Debug Test Build)" \
-              --notes "Direct APK download for TinyFlow v1 powered by Telegram TinyASR (INT4 Zipformer + Silero VAD + tinypar)."
+            gh release create "$TAG" TinyFlow-safe-debug.apk TinyFlow-direct-insert-debug.apk TinyFlow-v1-debug.apk \
+              --title "TinyFlow v1.3.0 (Safe + Direct Insert APKs)" \
+              --notes "Two flavors built from the same TinyFlow v1.3 source:
+- **TinyFlow-safe-debug.apk** — Play Protect–friendly (no Accessibility). Uses **TinyFlow Voice Keyboard** for direct chat typing + clipboard floating overlay.
+- **TinyFlow-direct-insert-debug.apk** — Includes **Accessibility Service** so the floating squircle writes straight into WhatsApp/Gmail/Teams/Notes (install via \`adb\` or with Play Protect temporarily paused).
+
+New in v1.3: Custom Vocabulary (TinyASR native context biasing), Voice Snippets, and Auto-Formatted Numbered Lists."
           fi

@@ -81,7 +81,7 @@ fun HomeScreen(
     notes: List<SavedNote>,
     hasMicPermission: Boolean,
     hasOverlayPermission: Boolean,
-    isKeyboardEnabled: Boolean,
+    isInserterReady: Boolean,
     isOverlayRunning: Boolean,
     onMicToggle: () -> Unit,
     onCopy: (String) -> Unit,
@@ -89,7 +89,7 @@ fun HomeScreen(
     onToggleOverlay: (Boolean) -> Unit,
     onRequestMic: () -> Unit,
     onOpenOverlaySettings: () -> Unit,
-    onOpenKeyboardSettings: () -> Unit
+    onOpenInserterSettings: () -> Unit
 ) {
     val palette = TinyFlowColors.current
     val haptic = LocalHapticFeedback.current
@@ -102,7 +102,7 @@ fun HomeScreen(
     val groupedNotes = remember(notes) {
         notes.groupBy { it.dateGroupLabel() }
     }
-    val allPermissionsReady = hasMicPermission && hasOverlayPermission && isKeyboardEnabled
+    val allPermissionsReady = hasMicPermission && hasOverlayPermission && isInserterReady
     val isActiveRecording = dictation.phase == DictationPhase.LISTENING ||
         dictation.phase == DictationPhase.PREPARING ||
         dictation.phase == DictationPhase.PROCESSING
@@ -206,7 +206,11 @@ fun HomeScreen(
                                 )
                                 Text(
                                     text = if (isOverlayRunning) {
-                                        "Active • Drag to any edge"
+                                        if (com.tinyflow.app.service.OverlayTextInserter.supportsDirectInsert) {
+                                            "Active · Direct chat insert"
+                                        } else {
+                                            "Active · Drag to any edge"
+                                        }
                                     } else {
                                         ModelCatalog.findLanguageLabel(settings.activePack, settings.activeLang) +
                                             " • On-device dictation"
@@ -255,10 +259,10 @@ fun HomeScreen(
                                 )
                                 HorizontalDivider(thickness = 1.dp, color = palette.border)
                                 InlinePermissionItem(
-                                    label = "Voice Keyboard",
-                                    detail = if (isKeyboardEnabled) "Enabled • Play Protect–safe" else "Direct typing in any app",
-                                    granted = isKeyboardEnabled,
-                                    onClick = onOpenKeyboardSettings
+                                    label = com.tinyflow.app.service.OverlayTextInserter.permissionLabel,
+                                    detail = com.tinyflow.app.service.OverlayTextInserter.permissionDetail(isInserterReady),
+                                    granted = isInserterReady,
+                                    onClick = onOpenInserterSettings
                                 )
                             }
                         }

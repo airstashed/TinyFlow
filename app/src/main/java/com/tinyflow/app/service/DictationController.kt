@@ -147,7 +147,8 @@ class DictationController(
             val sessionResult = engine.startSession(
                 lang = chosenLang,
                 beam = settings.beamWidth,
-                lowCpu = false
+                lowCpu = false,
+                contextVocabulary = settings.customVocabulary
             )
             if (sessionResult.isFailure) {
                 val msg = sessionResult.exceptionOrNull()?.message ?: "Could not start ASR session"

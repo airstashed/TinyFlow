@@ -11,21 +11,35 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.tinyflow.app.asr.VoiceSnippet
 import com.tinyflow.app.data.UserSettings
+import com.tinyflow.app.service.OverlayTextInserter
 import com.tinyflow.app.ui.theme.MonoFont
 import com.tinyflow.app.ui.theme.OffWhite
 import com.tinyflow.app.ui.theme.TinyFlowColors
@@ -38,13 +52,19 @@ fun SettingsScreen(
     onUpdateRemoveFillers: (Boolean) -> Unit,
     onUpdateSpokenPunctuation: (Boolean) -> Unit,
     onUpdateSelfCorrection: (Boolean) -> Unit,
+    onUpdateFormatLists: (Boolean) -> Unit,
     onUpdateAutoCapitalize: (Boolean) -> Unit,
+    onUpdateCustomVocabulary: (String) -> Unit,
+    onUpdateSnippets: (List<VoiceSnippet>) -> Unit,
     onUpdateAutoSaveNotes: (Boolean) -> Unit,
     onUpdateHaptic: (Boolean) -> Unit,
     onUpdateBeam: (Int) -> Unit,
     onUpdateThreads: (Int) -> Unit
 ) {
     val palette = TinyFlowColors.current
+    var vocabDraft by remember(settings.customVocabulary) { mutableStateOf(settings.customVocabulary) }
+    var newTrigger by remember { mutableStateOf("") }
+    var newExpansion by remember { mutableStateOf("") }
 
     Column(
         modifier = Modifier
@@ -63,7 +83,7 @@ fun SettingsScreen(
                 letterSpacing = (-0.4).sp
             )
             Text(
-                text = "Cleanup rules, history, and TinyASR decoding",
+                text = "Cleanup, vocabulary, snippets, and TinyASR decoding",
                 fontSize = 12.sp,
                 color = palette.textSecondary
             )
@@ -102,12 +122,202 @@ fun SettingsScreen(
             )
             HorizontalDivider(thickness = 1.dp, color = palette.border)
             EditorialToggleRow(
+                title = "Format numbered lists",
+                subtitle = "Turns “1. apples 2. bananas” into a clean list",
+                checked = settings.formatLists,
+                enabled = settings.smartCleanupEnabled,
+                onCheckedChange = onUpdateFormatLists
+            )
+            HorizontalDivider(thickness = 1.dp, color = palette.border)
+            EditorialToggleRow(
                 title = "Auto-capitalization",
                 subtitle = "Sentence starts and standalone “I”",
                 checked = settings.autoCapitalize,
                 enabled = settings.smartCleanupEnabled,
                 onCheckedChange = onUpdateAutoCapitalize
             )
+        }
+
+        EditorialSection(title = "CUSTOM VOCABULARY") {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Bias TinyASR toward uncommon names, brands, and acronyms (comma or line separated).",
+                    fontSize = 12.sp,
+                    color = palette.textSecondary,
+                    lineHeight = 17.sp
+                )
+                OutlinedTextField(
+                    value = vocabDraft,
+                    onValueChange = { vocabDraft = it },
+                    placeholder = {
+                        Text(
+                            "e.g. Kubernetes, Bengaluru, Aditya, TinyFlow",
+                            color = palette.textSecondary,
+                            fontSize = 13.sp
+                        )
+                    },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = palette.background,
+                        unfocusedContainerColor = palette.background,
+                        focusedBorderColor = palette.accent,
+                        unfocusedBorderColor = palette.border,
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary
+                    )
+                )
+                val isDirty = vocabDraft.trim() != settings.customVocabulary.trim()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    Text(
+                        text = if (isDirty) "Save vocabulary" else "Saved",
+                        fontFamily = MonoFont,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (isDirty) OffWhite else palette.textSecondary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (isDirty) palette.accent else palette.background)
+                            .border(1.dp, if (isDirty) palette.accent else palette.border, RoundedCornerShape(8.dp))
+                            .clickable(enabled = isDirty) { onUpdateCustomVocabulary(vocabDraft) }
+                            .padding(horizontal = 12.dp, vertical = 7.dp)
+                    )
+                }
+            }
+        }
+
+        EditorialSection(title = "VOICE SNIPPETS") {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Speak a short trigger phrase to expand it automatically (e.g. “my email” → your address).",
+                    fontSize = 12.sp,
+                    color = palette.textSecondary,
+                    lineHeight = 17.sp
+                )
+
+                settings.snippets.forEachIndexed { idx, snippet ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(palette.background)
+                            .border(1.dp, palette.border, RoundedCornerShape(10.dp))
+                            .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = snippet.trigger,
+                                fontFamily = MonoFont,
+                                fontSize = 12.sp,
+                                color = palette.accent,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                text = snippet.expansion,
+                                fontSize = 12.5.sp,
+                                color = palette.textPrimary
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                val next = settings.snippets.toMutableList().apply { removeAt(idx) }
+                                onUpdateSnippets(next)
+                            },
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.Close,
+                                contentDescription = "Remove snippet",
+                                tint = palette.textSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = newTrigger,
+                        onValueChange = { newTrigger = it },
+                        placeholder = { Text("Trigger", color = palette.textSecondary, fontSize = 12.sp) },
+                        singleLine = true,
+                        modifier = Modifier.weight(0.42f),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = palette.background,
+                            unfocusedContainerColor = palette.background,
+                            focusedBorderColor = palette.accent,
+                            unfocusedBorderColor = palette.border,
+                            focusedTextColor = palette.textPrimary,
+                            unfocusedTextColor = palette.textPrimary
+                        )
+                    )
+                    OutlinedTextField(
+                        value = newExpansion,
+                        onValueChange = { newExpansion = it },
+                        placeholder = { Text("Expands to…", color = palette.textSecondary, fontSize = 12.sp) },
+                        singleLine = true,
+                        modifier = Modifier.weight(0.58f),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = palette.background,
+                            unfocusedContainerColor = palette.background,
+                            focusedBorderColor = palette.accent,
+                            unfocusedBorderColor = palette.border,
+                            focusedTextColor = palette.textPrimary,
+                            unfocusedTextColor = palette.textPrimary
+                        )
+                    )
+                }
+
+                val canAdd = newTrigger.isNotBlank() && newExpansion.isNotBlank()
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (canAdd) palette.overlayBg else palette.background)
+                            .border(1.dp, if (canAdd) palette.overlayBorder else palette.border, RoundedCornerShape(8.dp))
+                            .clickable(enabled = canAdd) {
+                                val updated = settings.snippets + VoiceSnippet(newTrigger.trim(), newExpansion.trim())
+                                onUpdateSnippets(updated)
+                                newTrigger = ""
+                                newExpansion = ""
+                            }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Add,
+                            contentDescription = null,
+                            tint = if (canAdd) OffWhite else palette.textSecondary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Add snippet",
+                            fontFamily = MonoFont,
+                            fontSize = 11.5.sp,
+                            color = if (canAdd) OffWhite else palette.textSecondary
+                        )
+                    }
+                }
+            }
         }
 
         EditorialSection(title = "NOTES & FEEDBACK") {
@@ -171,8 +381,9 @@ fun SettingsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            val modeLabel = if (OverlayTextInserter.supportsDirectInsert) "DIRECT INSERT" else "SAFE"
             Text(
-                text = "TINYFLOW v1.2 · TINYASR API v$tinyAsrVersion",
+                text = "TINYFLOW v1.3 · $modeLabel · TINYASR API v$tinyAsrVersion",
                 fontFamily = MonoFont,
                 fontSize = 10.5.sp,
                 color = palette.textSecondary,

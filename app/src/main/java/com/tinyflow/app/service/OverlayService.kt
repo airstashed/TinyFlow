@@ -346,8 +346,8 @@ class OverlayService : Service() {
                 Toast.makeText(this, "No speech detected", Toast.LENGTH_SHORT).show()
                 return@stopAndFinalize
             }
-            TextInjector.copyToClipboard(this, finalText)
-            Toast.makeText(this, "Copied & saved to Notes", Toast.LENGTH_SHORT).show()
+            val status = OverlayTextInserter.insertFromOverlay(this, finalText)
+            Toast.makeText(this, status, Toast.LENGTH_SHORT).show()
         }
     }
 

@@ -55,4 +55,30 @@ class SmartTextProcessorTest {
         val got = SmartTextProcessor.process(raw, SmartCleanupOptions(enabled = false))
         assertEquals("um hello comma world", got)
     }
+
+    @Test
+    fun formatsInlineNumberedLists() {
+        val raw = "Going to the store for 1. apples 2. bananas 3. oranges"
+        val got = SmartTextProcessor.process(raw)
+        assertEquals("Going to the store for:\n1. Apples\n2. Bananas\n3. Oranges", got)
+    }
+
+    @Test
+    fun formatsSpokenNumberWordLists() {
+        val raw = "number one check emails number two call rohit number three ship build"
+        val got = SmartTextProcessor.process(raw)
+        assertEquals("1. Check emails\n2. Call rohit\n3. Ship build", got)
+    }
+
+    @Test
+    fun expandsVoiceSnippetsLongestFirst() {
+        val opts = SmartCleanupOptions(
+            snippets = listOf(
+                com.tinyflow.app.asr.VoiceSnippet("my email", "personal@example.com"),
+                com.tinyflow.app.asr.VoiceSnippet("my work email", "work@company.com")
+            )
+        )
+        val got = SmartTextProcessor.process("Send to my work email and my email.", opts)
+        assertEquals("Send to work@company.com and personal@example.com.", got)
+    }
 }
