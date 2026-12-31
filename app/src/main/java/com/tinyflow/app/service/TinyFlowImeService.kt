@@ -31,11 +31,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /**
- * Play Protect–friendly Voice Keyboard (InputMethodService / IME).
- *
- * Works inside every Android app (WhatsApp, Gmail, Teams chat, Notes, Chrome,
- * and even banking apps that block Accessibility Services) with zero
- * BIND_ACCESSIBILITY_SERVICE permission.
+ * Refined Obsidian Ink Voice Keyboard (InputMethodService / IME).
+ * Matches TinyFlow's quiet editorial palette with Burnt Terracotta recording state.
  */
 class TinyFlowImeService : InputMethodService() {
 
@@ -69,39 +66,39 @@ class TinyFlowImeService : InputMethodService() {
     override fun onCreateInputView(): View {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#0B1120"))
-            setPadding(dp(14), dp(10), dp(14), dp(16))
+            setBackgroundColor(Color.parseColor("#141619")) // Obsidian Ink
+            setPadding(dp(16), dp(12), dp(16), dp(16))
         }
 
-        // Top live transcript preview card
         val previewBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(14).toFloat()
-            setColor(Color.parseColor("#182235"))
-            setStroke(dp(1), Color.parseColor("#2A3955"))
+            cornerRadius = dp(12).toFloat()
+            setColor(Color.parseColor("#1B1E23"))
+            setStroke(dp(1), Color.parseColor("#2A2E35"))
         }
 
         val statusTv = TextView(this).apply {
-            textSize = 11f
-            setTextColor(Color.parseColor("#22D3EE"))
-            text = "TinyFlow Offline • Ready"
+            textSize = 10.5f
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.parseColor("#8E9196"))
+            text = "OFFLINE · TINYASR"
         }
         statusLabel = statusTv
 
         val previewTv = TextView(this).apply {
             textSize = 14f
-            setTextColor(Color.parseColor("#F1F5F9"))
+            setTextColor(Color.parseColor("#F4F4F0"))
             maxLines = 2
             ellipsize = android.text.TextUtils.TruncateAt.START
-            text = "Tap the mic below and speak naturally…"
-            setPadding(0, dp(2), 0, 0)
+            text = "Tap to speak naturally…"
+            setPadding(0, dp(3), 0, 0)
         }
         previewLabel = previewTv
 
         val previewBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = previewBg
-            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setPadding(dp(12), dp(9), dp(12), dp(9))
             addView(statusTv)
             addView(previewTv)
         }
@@ -113,26 +110,24 @@ class TinyFlowImeService : InputMethodService() {
             ).apply { bottomMargin = dp(12) }
         )
 
-        // Central prominent mic pill button
         val micBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(32).toFloat()
-            setColor(Color.parseColor("#4F46E5"))
-            setStroke(dp(2), Color.parseColor("#818CF8"))
+            cornerRadius = dp(16).toFloat()
+            setColor(Color.parseColor("#1B1E23"))
+            setStroke(dp(1), Color.parseColor("#2A2E35"))
         }
         micButtonBg = micBg
 
         val icon = ImageView(this).apply {
-            setImageResource(R.drawable.ic_mic)
-            setColorFilter(Color.WHITE)
+            setImageResource(R.drawable.ic_tinyflow_mark)
         }
         micButtonIcon = icon
 
         val label = TextView(this).apply {
             text = "Tap to Speak"
-            textSize = 16f
+            textSize = 15f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.WHITE)
+            setTextColor(Color.parseColor("#F4F4F0"))
             setPadding(dp(10), 0, 0, 0)
         }
         micButtonText = label
@@ -141,35 +136,34 @@ class TinyFlowImeService : InputMethodService() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             background = micBg
-            elevation = dp(6).toFloat()
             setOnClickListener { onMicPressed() }
-            addView(icon, LinearLayout.LayoutParams(dp(26), dp(26)))
+            addView(icon, LinearLayout.LayoutParams(dp(22), dp(22)))
             addView(label)
         }
         root.addView(
             micButton,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                dp(60)
+                dp(54)
             ).apply { bottomMargin = dp(12) }
         )
 
-        // Utility key row: Switch Keyboard | Space | Backspace | Enter
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        fun makeKey(text: String, weight: Float, bgHex: String = "#1E293B", onClick: () -> Unit): Button {
+        fun makeKey(text: String, weight: Float, onClick: () -> Unit): Button {
             return Button(this).apply {
                 this.text = text
                 isAllCaps = false
-                textSize = 13f
-                setTextColor(Color.parseColor("#E2E8F0"))
+                textSize = 12.5f
+                setTextColor(Color.parseColor("#F4F4F0"))
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadius = dp(10).toFloat()
-                    setColor(Color.parseColor(bgHex))
+                    setColor(Color.parseColor("#1B1E23"))
+                    setStroke(dp(1), Color.parseColor("#2A2E35"))
                 }
                 setOnClickListener { onClick() }
                 layoutParams = LinearLayout.LayoutParams(0, dp(42), weight).apply {
@@ -178,14 +172,14 @@ class TinyFlowImeService : InputMethodService() {
             }
         }
 
-        row.addView(makeKey("⌨ Switch", 1.15f) {
+        row.addView(makeKey("Switch", 1.1f) {
             val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
             imm?.showInputMethodPicker()
         })
-        row.addView(makeKey("Space", 1.5f) {
+        row.addView(makeKey("Space", 1.55f) {
             currentInputConnection?.commitText(" ", 1)
         })
-        row.addView(makeKey("⌫", 0.9f) {
+        row.addView(makeKey("⌫", 0.85f) {
             val ic = currentInputConnection ?: return@makeKey
             val selected = ic.getSelectedText(0)
             if (selected.isNullOrEmpty()) {
@@ -194,7 +188,7 @@ class TinyFlowImeService : InputMethodService() {
                 ic.commitText("", 1)
             }
         })
-        row.addView(makeKey("↵", 0.9f, "#164E63") {
+        row.addView(makeKey("↵", 0.85f) {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
         })
 
@@ -216,8 +210,8 @@ class TinyFlowImeService : InputMethodService() {
         ) == PackageManager.PERMISSION_GRANTED
 
         if (!hasMic) {
-            statusLabel?.setTextColor(Color.parseColor("#FB7185"))
-            statusLabel?.text = "Grant Microphone permission in TinyFlow first"
+            statusLabel?.setTextColor(Color.parseColor("#D95D39"))
+            statusLabel?.text = "GRANT MICROPHONE IN TINYFLOW"
             return
         }
 
@@ -230,12 +224,12 @@ class TinyFlowImeService : InputMethodService() {
                         val before = ic.getTextBeforeCursor(1, 0)
                         val leadSpace = if (!before.isNullOrEmpty() && !before.last().isWhitespace()) " " else ""
                         ic.commitText("$leadSpace$finalText", 1)
-                        statusLabel?.setTextColor(Color.parseColor("#34D399"))
-                        statusLabel?.text = "✓ Inserted"
+                        statusLabel?.setTextColor(Color.parseColor("#5FA67F"))
+                        statusLabel?.text = "INSERTED"
                     } else {
                         TextInjector.copyToClipboard(this, finalText)
-                        statusLabel?.setTextColor(Color.parseColor("#34D399"))
-                        statusLabel?.text = "Copied to clipboard"
+                        statusLabel?.setTextColor(Color.parseColor("#5FA67F"))
+                        statusLabel?.text = "COPIED"
                     }
                 }
             }
@@ -260,39 +254,45 @@ class TinyFlowImeService : InputMethodService() {
 
                     when (dictation.phase) {
                         DictationPhase.LISTENING -> {
-                            micButtonBg?.setColor(Color.parseColor("#0891B2"))
-                            micButtonBg?.setStroke(dp(2), Color.parseColor("#22D3EE"))
-                            micButtonText?.text = "Stop & Insert"
-                            statusLabel?.setTextColor(Color.parseColor("#22D3EE"))
-                            statusLabel?.text = "Listening ($langLabel)…"
-                            previewLabel?.text = dictation.liveDisplayText.ifBlank { "Speak now…" }
+                            micButtonBg?.setColor(Color.parseColor("#D95D39"))
+                            micButtonBg?.setStroke(dp(1), Color.parseColor("#D95D39"))
+                            micButtonIcon?.setImageResource(R.drawable.ic_tinyflow_mono)
+                            micButtonText?.text = "Done"
+                            statusLabel?.setTextColor(Color.parseColor("#D95D39"))
+                            statusLabel?.text = "RECORDING · ${langLabel.uppercase()}"
+                            previewLabel?.text = dictation.liveDisplayText.ifBlank { "Listening…" }
                         }
                         DictationPhase.PREPARING -> {
-                            micButtonBg?.setColor(Color.parseColor("#334155"))
-                            micButtonText?.text = "Loading…"
-                            statusLabel?.setTextColor(Color.parseColor("#22D3EE"))
-                            statusLabel?.text = "Loading TinyASR…"
+                            micButtonBg?.setColor(Color.parseColor("#1B1E23"))
+                            micButtonBg?.setStroke(dp(1), Color.parseColor("#D95D39"))
+                            micButtonText?.text = "Starting…"
+                            statusLabel?.setTextColor(Color.parseColor("#D95D39"))
+                            statusLabel?.text = "LOADING TINYASR"
                         }
                         DictationPhase.PROCESSING -> {
-                            micButtonBg?.setColor(Color.parseColor("#D97706"))
-                            micButtonText?.text = "Polishing…"
-                            statusLabel?.setTextColor(Color.parseColor("#FBBF24"))
-                            statusLabel?.text = "Second-pass polish…"
+                            micButtonBg?.setColor(Color.parseColor("#1B1E23"))
+                            micButtonBg?.setStroke(dp(1), Color.parseColor("#D95D39"))
+                            micButtonText?.text = "Finalizing…"
+                            statusLabel?.setTextColor(Color.parseColor("#D95D39"))
+                            statusLabel?.text = "POLISHING"
                         }
                         DictationPhase.ERROR -> {
-                            micButtonBg?.setColor(Color.parseColor("#991B1B"))
+                            micButtonBg?.setColor(Color.parseColor("#1B1E23"))
+                            micButtonBg?.setStroke(dp(1), Color.parseColor("#D95D39"))
+                            micButtonIcon?.setImageResource(R.drawable.ic_tinyflow_mark)
                             micButtonText?.text = "Tap to Speak"
-                            statusLabel?.setTextColor(Color.parseColor("#FCA5A5"))
-                            statusLabel?.text = dictation.statusNote
+                            statusLabel?.setTextColor(Color.parseColor("#D95D39"))
+                            statusLabel?.text = dictation.statusNote.uppercase()
                         }
                         else -> {
-                            micButtonBg?.setColor(Color.parseColor("#4F46E5"))
-                            micButtonBg?.setStroke(dp(2), Color.parseColor("#818CF8"))
+                            micButtonBg?.setColor(Color.parseColor("#1B1E23"))
+                            micButtonBg?.setStroke(dp(1), Color.parseColor("#2A2E35"))
+                            micButtonIcon?.setImageResource(R.drawable.ic_tinyflow_mark)
                             micButtonText?.text = "Tap to Speak"
-                            statusLabel?.setTextColor(Color.parseColor("#94A3B8"))
-                            statusLabel?.text = "TinyFlow Offline • $langLabel"
+                            statusLabel?.setTextColor(Color.parseColor("#8E9196"))
+                            statusLabel?.text = "OFFLINE · ${langLabel.uppercase()}"
                             previewLabel?.text = dictation.finalTranscript.ifBlank {
-                                "Tap the mic below and speak naturally…"
+                                "Tap to speak naturally…"
                             }
                         }
                     }

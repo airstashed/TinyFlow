@@ -1,6 +1,8 @@
 package com.tinyflow.app.ui.screens
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -12,10 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -23,18 +21,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tinyflow.app.data.UserSettings
-import com.tinyflow.app.ui.theme.BgCard
-import com.tinyflow.app.ui.theme.BgCardElevated
-import com.tinyflow.app.ui.theme.BorderSubtle
-import com.tinyflow.app.ui.theme.BrandCyan
-import com.tinyflow.app.ui.theme.TextMuted
-import com.tinyflow.app.ui.theme.TextPrimary
-import com.tinyflow.app.ui.theme.TextSecondary
+import com.tinyflow.app.ui.theme.MonoFont
+import com.tinyflow.app.ui.theme.OffWhite
+import com.tinyflow.app.ui.theme.TinyFlowColors
 
 @Composable
 fun SettingsScreen(
@@ -50,191 +44,203 @@ fun SettingsScreen(
     onUpdateBeam: (Int) -> Unit,
     onUpdateThreads: (Int) -> Unit
 ) {
+    val palette = TinyFlowColors.current
+
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(palette.background)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 18.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = 20.dp, vertical = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Column {
             Text(
                 text = "Settings",
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
-                color = TextPrimary
+                fontSize = 21.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.textPrimary,
+                letterSpacing = (-0.4).sp
             )
             Text(
-                text = "Customize Smart Cleanup, local Notes, and TinyASR decoding",
+                text = "Cleanup rules, history, and TinyASR decoding",
                 fontSize = 12.sp,
-                color = TextSecondary
+                color = palette.textSecondary
             )
         }
 
-        SectionCard(title = "Smart Cleanup") {
-            SettingToggleRow(
+        EditorialSection(title = "SMART CLEANUP") {
+            EditorialToggleRow(
                 title = "Enable Smart Cleanup",
-                subtitle = "Polish transcripts automatically after second-pass decode",
+                subtitle = "Polish text after second-pass decode",
                 checked = settings.smartCleanupEnabled,
                 onCheckedChange = onUpdateSmartCleanup
             )
-            HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 8.dp))
-            SettingToggleRow(
+            HorizontalDivider(thickness = 1.dp, color = palette.border)
+            EditorialToggleRow(
                 title = "Remove filler words",
-                subtitle = "Strips um, uh, erm, hmm, and simple word stutters",
+                subtitle = "Strips um, uh, erm, hmm, and simple stutters",
                 checked = settings.removeFillers,
                 enabled = settings.smartCleanupEnabled,
                 onCheckedChange = onUpdateRemoveFillers
             )
-            HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 8.dp))
-            SettingToggleRow(
+            HorizontalDivider(thickness = 1.dp, color = palette.border)
+            EditorialToggleRow(
                 title = "Spoken punctuation",
-                subtitle = "Converts “comma”, “question mark”, “new line”, etc.",
+                subtitle = "Comma, question mark, new line, new paragraph",
                 checked = settings.spokenPunctuation,
                 enabled = settings.smartCleanupEnabled,
                 onCheckedChange = onUpdateSpokenPunctuation
             )
-            HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 8.dp))
-            SettingToggleRow(
+            HorizontalDivider(thickness = 1.dp, color = palette.border)
+            EditorialToggleRow(
                 title = "Self-correction rules",
                 subtitle = "Handles “actually”, “no wait”, and “scratch that”",
                 checked = settings.selfCorrection,
                 enabled = settings.smartCleanupEnabled,
                 onCheckedChange = onUpdateSelfCorrection
             )
-            HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 8.dp))
-            SettingToggleRow(
+            HorizontalDivider(thickness = 1.dp, color = palette.border)
+            EditorialToggleRow(
                 title = "Auto-capitalization",
-                subtitle = "Capitalizes sentence starts and standalone “I”",
+                subtitle = "Sentence starts and standalone “I”",
                 checked = settings.autoCapitalize,
                 enabled = settings.smartCleanupEnabled,
                 onCheckedChange = onUpdateAutoCapitalize
             )
         }
 
-        SectionCard(title = "Notes & Dictation") {
-            SettingToggleRow(
-                title = "Auto-save to Notes",
-                subtitle = "Saves every dictation, keyboard entry, and bubble transcript offline",
+        EditorialSection(title = "NOTES & FEEDBACK") {
+            EditorialToggleRow(
+                title = "Auto-save transcripts",
+                subtitle = "Store dictations privately on this device",
                 checked = settings.autoSaveNotes,
                 onCheckedChange = onUpdateAutoSaveNotes
             )
-            HorizontalDivider(color = BorderSubtle, modifier = Modifier.padding(vertical = 8.dp))
-            SettingToggleRow(
+            HorizontalDivider(thickness = 1.dp, color = palette.border)
+            EditorialToggleRow(
                 title = "Haptic feedback",
-                subtitle = "Subtle vibration when dictation starts and stops",
+                subtitle = "Subtle tick on record start and commit",
                 checked = settings.hapticFeedback,
                 onCheckedChange = onUpdateHaptic
             )
         }
 
-        SectionCard(title = "TinyASR Engine") {
-            Text("Second-pass accuracy", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            Text("Beam width 4 gives best accuracy; beam 1 is fastest greedy decoding", color = TextSecondary, fontSize = 11.5.sp)
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(1 to "Fast (1)", 4 to "Balanced (4)", 8 to "High (8)").forEach { (beam, label) ->
-                    FilterChip(
-                        selected = settings.beamWidth == beam,
-                        onClick = { onUpdateBeam(beam) },
-                        label = { Text(label, fontSize = 12.sp) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = BrandCyan.copy(alpha = 0.22f),
-                            selectedLabelColor = BrandCyan,
-                            containerColor = BgCardElevated,
-                            labelColor = TextSecondary
-                        )
-                    )
+        EditorialSection(title = "TINYASR ENGINE") {
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Column {
+                    Text("Beam width", color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text("4 balances speed & accuracy · 1 is greedy", color = palette.textSecondary, fontSize = 11.5.sp)
                 }
-            }
-
-            Spacer(Modifier.height(14.dp))
-            Text("CPU threads", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            Text("Auto pins TinyASR to your phone's fastest big cores", color = TextSecondary, fontSize = 11.5.sp)
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(0 to "Auto", 1 to "1", 2 to "2", 4 to "4").forEach { (t, label) ->
-                    FilterChip(
-                        selected = settings.threads == t,
-                        onClick = { onUpdateThreads(t) },
-                        label = { Text(label, fontSize = 12.sp) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = BrandCyan.copy(alpha = 0.22f),
-                            selectedLabelColor = BrandCyan,
-                            containerColor = BgCardElevated,
-                            labelColor = TextSecondary
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(1 to "1 Fast", 4 to "4 Balanced", 8 to "8 High").forEach { (beam, label) ->
+                        SegmentedOption(
+                            label = label,
+                            selected = settings.beamWidth == beam,
+                            onClick = { onUpdateBeam(beam) }
                         )
-                    )
+                    }
+                }
+
+                Spacer(Modifier.height(6.dp))
+                Column {
+                    Text("CPU threads", color = palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text("Auto pins TinyASR to performance cores", color = palette.textSecondary, fontSize = 11.5.sp)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(0 to "Auto", 1 to "1", 2 to "2", 4 to "4").forEach { (t, label) ->
+                        SegmentedOption(
+                            label = label,
+                            selected = settings.threads == t,
+                            onClick = { onUpdateThreads(t) }
+                        )
+                    }
                 }
             }
         }
 
-        Card(
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(containerColor = BgCard),
-            border = BorderStroke(1.dp, BorderSubtle)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(palette.surface)
+                .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Column(modifier = Modifier.padding(14.dp)) {
-                Text("About TinyFlow v1.1", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "Powered 100% on-device by Telegram's TinyASR (C API v$tinyAsrVersion, INT4 Zipformer + Silero VAD + tinypar). Licensed under Apache 2.0. Audio never leaves your device.",
-                    color = TextSecondary,
-                    fontSize = 12.sp,
-                    lineHeight = 18.sp
-                )
-            }
+            Text(
+                text = "TINYFLOW v1.2 · TINYASR API v$tinyAsrVersion",
+                fontFamily = MonoFont,
+                fontSize = 10.5.sp,
+                color = palette.textSecondary,
+                letterSpacing = 0.7.sp
+            )
+            Text(
+                text = "100% on-device speech recognition powered by Telegram's TinyASR (INT4 Zipformer, Silero VAD, tinypar). Apache 2.0. Audio never leaves your phone.",
+                color = palette.textSecondary,
+                fontSize = 12.sp,
+                lineHeight = 18.sp
+            )
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(8.dp))
     }
 }
 
 @Composable
-private fun SectionCard(
+private fun EditorialSection(
     title: String,
     content: @Composable () -> Unit
 ) {
-    Card(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = BgCard),
-        border = BorderStroke(1.dp, BorderSubtle)
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = title.uppercase(),
-                color = BrandCyan,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 1.sp
-            )
-            Spacer(Modifier.height(10.dp))
+    val palette = TinyFlowColors.current
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = title,
+            fontFamily = MonoFont,
+            fontSize = 10.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = palette.textSecondary,
+            letterSpacing = 0.8.sp
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(palette.surface)
+                .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+        ) {
             content()
         }
     }
 }
 
 @Composable
-private fun SettingToggleRow(
+private fun EditorialToggleRow(
     title: String,
     subtitle: String,
     checked: Boolean,
     enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val palette = TinyFlowColors.current
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                color = if (enabled) TextPrimary else TextMuted,
+                color = if (enabled) palette.textPrimary else palette.textSecondary.copy(alpha = 0.6f),
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium
             )
             Text(
                 text = subtitle,
-                color = if (enabled) TextSecondary else TextMuted,
+                color = palette.textSecondary.copy(alpha = if (enabled) 1f else 0.6f),
                 fontSize = 11.5.sp
             )
         }
@@ -243,9 +249,35 @@ private fun SettingToggleRow(
             enabled = enabled,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = BrandCyan
+                checkedThumbColor = OffWhite,
+                checkedTrackColor = palette.accent,
+                checkedBorderColor = palette.accent,
+                uncheckedThumbColor = palette.textSecondary,
+                uncheckedTrackColor = palette.background,
+                uncheckedBorderColor = palette.border
             )
         )
     }
+}
+
+@Composable
+private fun SegmentedOption(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    val palette = TinyFlowColors.current
+    Text(
+        text = label,
+        fontFamily = MonoFont,
+        fontSize = 11.5.sp,
+        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+        color = if (selected) palette.accent else palette.textSecondary,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (selected) palette.accentSoft else palette.background)
+            .border(1.dp, if (selected) palette.accent else palette.border, RoundedCornerShape(8.dp))
+            .clickable { onClick() }
+            .padding(horizontal = 11.dp, vertical = 7.dp)
+    )
 }

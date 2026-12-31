@@ -10,15 +10,16 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
 enum class NoteSource(val label: String) {
     DICTATION("Dictation"),
-    BUBBLE("Bubble"),
+    BUBBLE("Overlay"),
     KEYBOARD("Keyboard"),
-    AUDIO_FILE("Audio File");
+    AUDIO_FILE("File");
 
     companion object {
         fun fromName(name: String): NoteSource =
@@ -32,14 +33,34 @@ data class SavedNote(
     val content: String,
     val createdAtMs: Long = System.currentTimeMillis(),
     val language: String = "en",
-    val source: NoteSource = NoteSource.DICTATION
+    val source: NoteSource = NoteSource.DICTATION,
+    val latencyMs: Long = 0L
 ) {
     val wordCount: Int
         get() = content.trim().split(Regex("""\s+""")).count { it.isNotEmpty() }
 
-    fun formattedDate(): String {
-        val fmt = SimpleDateFormat("dd MMM, h:mm a", Locale.getDefault())
+    fun formattedTime(): String {
+        val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
         return fmt.format(Date(createdAtMs))
+    }
+
+    fun formattedDate(): String {
+        val fmt = SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault())
+        return fmt.format(Date(createdAtMs))
+    }
+
+    fun dateGroupLabel(nowMs: Long = System.currentTimeMillis()): String {
+        val calNow = Calendar.getInstance().apply { timeInMillis = nowMs }
+        val calNote = Calendar.getInstance().apply { timeInMillis = createdAtMs }
+
+        val sameYear = calNow.get(Calendar.YEAR) == calNote.get(Calendar.YEAR)
+        val dayDiff = calNow.get(Calendar.DAY_OF_YEAR) - calNote.get(Calendar.DAY_OF_YEAR)
+
+        return when {
+            sameYear && dayDiff == 0 -> "Today"
+            sameYear && dayDiff == 1 -> "Yesterday"
+            else -> SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date(createdAtMs))
+        }
     }
 
     fun toMarkdown(): String = buildString {
@@ -47,8 +68,9 @@ data class SavedNote(
         append("- **Date:** ").append(formattedDate()).append('\n')
         append("- **Source:** ").append(source.label).append('\n')
         append("- **Language:** ").append(language).append('\n')
-        append("- **Words:** ").append(wordCount).append("\n\n")
-        append("---\n\n")
+        append("- **Words:** ").append(wordCount).append('\n')
+        if (latencyMs > 0L) append("- **Latency:** ").append(latencyMs).append(" ms\n")
+        append("\n---\n\n")
         append(content.trim()).append('\n')
     }
 }
@@ -69,7 +91,8 @@ class NotesRepository(context: Context) {
         content: String,
         source: NoteSource,
         language: String,
-        titleOverride: String? = null
+        titleOverride: String? = null,
+        latencyMs: Long = 0L
     ): SavedNote? = withContext(Dispatchers.IO) {
         val trimmed = content.trim()
         if (trimmed.isEmpty()) return@withContext null
@@ -83,7 +106,8 @@ class NotesRepository(context: Context) {
             content = trimmed,
             createdAtMs = System.currentTimeMillis(),
             language = language,
-            source = source
+            source = source,
+            latencyMs = latencyMs
         )
         val updated = listOf(note) + _notes.value
         persist(updated)
@@ -129,7 +153,8 @@ class NotesRepository(context: Context) {
                             content = obj.optString("content", ""),
                             createdAtMs = obj.optLong("createdAtMs", 0L),
                             language = obj.optString("language", "en"),
-                            source = NoteSource.fromName(obj.optString("source", "DICTATION"))
+                            source = NoteSource.fromName(obj.optString("source", "DICTATION")),
+                            latencyMs = obj.optLong("latencyMs", 0L)
                         )
                     )
                 }
@@ -150,6 +175,7 @@ class NotesRepository(context: Context) {
                     put("createdAtMs", note.createdAtMs)
                     put("language", note.language)
                     put("source", note.source.name)
+                    put("latencyMs", note.latencyMs)
                 }
             )
         }

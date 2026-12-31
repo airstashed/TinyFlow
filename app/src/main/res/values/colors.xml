@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#0F172A</color>
-    <color name="brand_indigo">#6366F1</color>
-    <color name="brand_cyan">#22D3EE</color>
+    <color name="ic_launcher_background">#141619</color>
+    <color name="warm_alabaster">#F7F6F2</color>
+    <color name="soft_stone">#EFECE6</color>
+    <color name="stone_border">#E2DDD5</color>
+    <color name="obsidian_ink">#141619</color>
+    <color name="obsidian_border">#2A2E35</color>
+    <color name="burnt_terracotta">#D95D39</color>
 </resources>

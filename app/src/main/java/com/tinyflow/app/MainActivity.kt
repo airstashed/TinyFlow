@@ -14,21 +14,32 @@ import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Language
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,9 +51,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -57,27 +74,38 @@ import com.tinyflow.app.ui.screens.HomeScreen
 import com.tinyflow.app.ui.screens.LanguagesScreen
 import com.tinyflow.app.ui.screens.NotesScreen
 import com.tinyflow.app.ui.screens.SettingsScreen
-import com.tinyflow.app.ui.theme.BgDeep
-import com.tinyflow.app.ui.theme.BgSurface
-import com.tinyflow.app.ui.theme.BrandCyan
-import com.tinyflow.app.ui.theme.TextSecondary
+import com.tinyflow.app.ui.theme.TinyFlowColors
 import com.tinyflow.app.ui.theme.TinyFlowTheme
 import kotlinx.coroutines.launch
 
 private enum class AppTab(val label: String, val icon: ImageVector) {
-    HOME("Dictate", Icons.Rounded.Mic),
-    NOTES("Notes", Icons.Rounded.Description),
-    LANGUAGES("Languages", Icons.Rounded.Language),
-    SETTINGS("Settings", Icons.Rounded.Settings)
+    HOME("Home", Icons.Outlined.Home),
+    NOTES("Notes", Icons.Outlined.Description),
+    LANGUAGES("Languages", Icons.Outlined.Language),
+    SETTINGS("Settings", Icons.Outlined.Settings)
 }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
         val app = application as TinyFlowApp
         setContent {
-            TinyFlowTheme {
+            val isDark = isSystemInDarkTheme()
+            LaunchedEffect(isDark) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (isDark) {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                    },
+                    navigationBarStyle = if (isDark) {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                    }
+                )
+            }
+            TinyFlowTheme(darkTheme = isDark) {
                 TinyFlowRoot(app = app)
             }
         }
@@ -86,6 +114,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun TinyFlowRoot(app: TinyFlowApp) {
+    val palette = TinyFlowColors.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -132,7 +161,7 @@ private fun TinyFlowRoot(app: TinyFlowApp) {
             selectedTab = AppTab.NOTES
             app.dictationController.transcribeAudioFile(uri, name, settings) { res ->
                 if (res.isSuccess) {
-                    Toast.makeText(context, "Saved transcript to Notes!", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Saved transcript to Notes", Toast.LENGTH_SHORT).show()
                 } else {
                     Toast.makeText(
                         context,
@@ -169,23 +198,55 @@ private fun TinyFlowRoot(app: TinyFlowApp) {
     }
 
     Scaffold(
-        containerColor = BgDeep,
+        containerColor = palette.background,
         bottomBar = {
-            NavigationBar(containerColor = BgSurface) {
-                AppTab.entries.forEach { tab ->
-                    NavigationBarItem(
-                        selected = selectedTab == tab,
-                        onClick = { selectedTab = tab },
-                        icon = { Icon(tab.icon, contentDescription = tab.label) },
-                        label = { Text(tab.label) },
-                        colors = NavigationBarItemDefaults.colors(
-                            selectedIconColor = BrandCyan,
-                            selectedTextColor = BrandCyan,
-                            unselectedIconColor = TextSecondary,
-                            unselectedTextColor = TextSecondary,
-                            indicatorColor = BrandCyan.copy(alpha = 0.14f)
-                        )
-                    )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(palette.background)
+                    .navigationBarsPadding()
+            ) {
+                HorizontalDivider(thickness = 1.dp, color = palette.border)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(58.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AppTab.entries.forEach { tab ->
+                        val selected = selectedTab == tab
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) { selectedTab = tab }
+                                .padding(vertical = 6.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = tab.icon,
+                                contentDescription = tab.label,
+                                tint = if (selected) palette.textPrimary else palette.textSecondary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = tab.label,
+                                fontSize = 10.5.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (selected) palette.textPrimary else palette.textSecondary
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(4.dp)
+                                    .clip(CircleShape)
+                                    .background(if (selected) palette.accent else Color.Transparent)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -196,6 +257,7 @@ private fun TinyFlowRoot(app: TinyFlowApp) {
                     settings = settings,
                     engineState = engineState,
                     dictation = dictation,
+                    notes = notes,
                     hasMicPermission = hasMicPermission,
                     hasOverlayPermission = hasOverlayPermission,
                     isKeyboardEnabled = isKeyboardEnabled,
@@ -217,12 +279,7 @@ private fun TinyFlowRoot(app: TinyFlowApp) {
                             )
                         }
                     },
-                    onCopy = { text ->
-                        copyToClipboard(context, text)
-                        Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
-                    },
-                    onShare = { text -> shareText(context, text, "Share transcript") },
-                    onClear = { app.dictationController.clearTranscript() },
+                    onCopy = { text -> copyToClipboard(context, text) },
                     onOpenLanguages = { selectedTab = AppTab.LANGUAGES },
                     onToggleOverlay = { enable ->
                         if (enable) {
@@ -252,10 +309,6 @@ private fun TinyFlowRoot(app: TinyFlowApp) {
                     onOpenOverlaySettings = { openOverlaySettings(context) },
                     onOpenKeyboardSettings = {
                         context.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
-                    },
-                    onPickKeyboard = {
-                        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-                        imm?.showInputMethodPicker()
                     }
                 )
 

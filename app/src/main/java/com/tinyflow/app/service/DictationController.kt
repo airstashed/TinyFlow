@@ -227,7 +227,10 @@ class DictationController(
                 consumerJob?.join()
                 consumerJob = null
 
+                val startNs = System.nanoTime()
                 val finalSnap = engine.finishSession()
+                val latencyMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+
                 val raw = finalSnap.fullText.ifBlank { finalSnap.committedText }
                 val cleaned = SmartTextProcessor.process(raw, activeSettings.toCleanupOptions())
 
@@ -236,7 +239,8 @@ class DictationController(
                     notesRepository.addNote(
                         content = cleaned,
                         source = source,
-                        language = activeSettings.activeLang
+                        language = activeSettings.activeLang,
+                        latencyMs = latencyMs
                     )
                     saved = true
                 }
@@ -250,8 +254,8 @@ class DictationController(
                     finalTranscript = cleaned,
                     statusNote = when {
                         cleaned.isEmpty() -> "No speech detected"
-                        saved -> "Saved to Notes"
-                        else -> "Ready"
+                        saved -> "${latencyMs} ms • Saved"
+                        else -> "${latencyMs} ms"
                     }
                 )
                 onFinalized?.invoke(cleaned)

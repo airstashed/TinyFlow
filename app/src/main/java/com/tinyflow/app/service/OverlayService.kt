@@ -1,5 +1,8 @@
 package com.tinyflow.app.service
 
+import android.animation.AnimatorSet
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
@@ -9,8 +12,11 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
@@ -22,14 +28,17 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import com.tinyflow.app.MainActivity
 import com.tinyflow.app.R
 import com.tinyflow.app.TinyFlowApp
+import com.tinyflow.app.data.NoteSource
 import com.tinyflow.app.data.UserSettings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,8 +50,12 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /**
- * Persistent foreground service drawing a draggable Wispr Flow–style floating
- * dictation bubble and live transcript pill over any Android app.
+ * Refined floating dictation overlay inspired by Wispr Flow, styled for TinyFlow:
+ * - Idle: 48dp × 48dp squircle (16dp radius) in Obsidian Ink (#141619) with 1dp border (#2A2E35)
+ *         and the 3-primitive TinyFlow mark. Smooth drag + snap to screen edges.
+ * - Recording: Spring-morphs horizontally into a 148dp × 48dp pill (24dp radius) containing:
+ *              [ × cancel ]  [ reactive 4-bar terracotta waveform ]  [ ✓ confirm ]
+ * - Processing: Subtle morphing pulse while TinyASR finalizes before collapsing back to squircle.
  */
 class OverlayService : Service() {
 
@@ -52,18 +65,29 @@ class OverlayService : Service() {
     private lateinit var windowManager: WindowManager
     private lateinit var app: TinyFlowApp
 
-    private var bubbleView: View? = null
-    private var bubbleIcon: ImageView? = null
-    private var bubbleBg: GradientDrawable? = null
-    private var bubbleParams: WindowManager.LayoutParams? = null
+    private var rootFrame: FrameLayout? = null
+    private var rootBg: GradientDrawable? = null
+    private var rootParams: WindowManager.LayoutParams? = null
 
-    private var pillView: LinearLayout? = null
-    private var pillText: TextView? = null
-    private var pillStatus: TextView? = null
-    private var pillParams: WindowManager.LayoutParams? = null
+    private var idleMarkView: ImageView? = null
+    private var activeRow: LinearLayout? = null
+    private var waveformView: WaveformBarsView? = null
+    private var cancelBtn: View? = null
+    private var confirmBtn: View? = null
 
+    private var morphAnimator: ValueAnimator? = null
+    private var snapAnimator: ValueAnimator? = null
+    private var pulseAnimator: AnimatorSet? = null
+
+    private var isExpanded = false
+    private var snappedRight = true
     private var currentSettings: UserSettings = UserSettings()
-    private var hideFeedbackRunnable: Runnable? = null
+
+    private val idleSizePx by lazy { dp(48) }
+    private val expandedWidthPx by lazy { dp(148) }
+    private val idleRadiusPx by lazy { dp(16).toFloat() }
+    private val expandedRadiusPx by lazy { dp(24).toFloat() }
+    private val edgeMarginPx by lazy { dp(12) }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -73,10 +97,10 @@ class OverlayService : Service() {
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
 
         createNotificationChannel()
-        startForegroundWithType(buildNotification("Floating bubble ready"))
+        startForegroundWithType(buildNotification("Overlay ready"))
 
         if (!Settings.canDrawOverlays(this)) {
-            Toast.makeText(this, "Grant 'Display over other apps' permission first", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Grant 'Display over other apps' first", Toast.LENGTH_SHORT).show()
             stopSelf()
             return
         }
@@ -93,14 +117,16 @@ class OverlayService : Service() {
                 stopSelf()
                 return START_NOT_STICKY
             }
-            ACTION_TOGGLE_RECORD -> toggleDictation()
+            ACTION_TOGGLE_RECORD -> toggleFromIdle()
         }
         return START_STICKY
     }
 
     override fun onDestroy() {
         isRunning = false
-        hideFeedbackRunnable?.let { handler.removeCallbacks(it) }
+        morphAnimator?.cancel()
+        snapAnimator?.cancel()
+        stopPulse()
         removeViews()
         serviceScope.cancel()
         super.onDestroy()
@@ -137,7 +163,7 @@ class OverlayService : Service() {
             getString(R.string.notification_channel_overlay),
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Keeps the TinyFlow floating dictation bubble active across apps"
+            description = "Keeps the TinyFlow floating dictation overlay ready"
             setShowBadge(false)
         }
         nm.createNotificationChannel(channel)
@@ -155,8 +181,8 @@ class OverlayService : Service() {
             PendingIntent.FLAG_IMMUTABLE
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_mic)
-            .setContentTitle("TinyFlow Active")
+            .setSmallIcon(R.drawable.ic_tinyflow_mono)
+            .setContentTitle("TinyFlow")
             .setContentText(status)
             .setOngoing(true)
             .setContentIntent(openIntent)
@@ -172,58 +198,95 @@ class OverlayService : Service() {
 
     @SuppressLint("ClickableViewAccessibility")
     private fun setupViews() {
-        val sizePx = dp(58)
         val bg = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(Color.parseColor("#E60F172A"))
-            setStroke(dp(2), Color.parseColor("#818CF8"))
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = idleRadiusPx
+            setColor(Color.parseColor("#141619")) // Obsidian Ink
+            setStroke(dp(1), Color.parseColor("#2A2E35"))
         }
-        bubbleBg = bg
+        rootBg = bg
 
-        val icon = ImageView(this).apply {
-            setImageResource(R.drawable.ic_mic)
-            setColorFilter(Color.parseColor("#E0E7FF"))
-            val pad = dp(15)
+        val frame = FrameLayout(this).apply {
+            background = bg
+            clipChildren = true
+            clipToPadding = true
+        }
+        rootFrame = frame
+
+        // Idle: centered 3-primitive TinyFlow mark
+        val mark = ImageView(this).apply {
+            setImageResource(R.drawable.ic_tinyflow_mark)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            val pad = dp(12)
             setPadding(pad, pad, pad, pad)
         }
-        bubbleIcon = icon
+        idleMarkView = mark
+        frame.addView(mark, FrameLayout.LayoutParams(idleSizePx, idleSizePx, Gravity.CENTER))
 
-        val container = LinearLayout(this).apply {
-            background = bg
-            gravity = Gravity.CENTER
-            elevation = dp(10).toFloat()
-            addView(icon, LinearLayout.LayoutParams(sizePx, sizePx))
+        // Active Recording Row: [ × ] [ 4-bar waveform ] [ ✓ ]
+        val cancel = SymbolButtonView(this, SymbolButtonView.Symbol.CLOSE, Color.parseColor("#F4F4F0")).apply {
+            contentDescription = "Cancel dictation"
+            setOnClickListener {
+                app.dictationController.cancelDictation()
+            }
         }
-        bubbleView = container
+        cancelBtn = cancel
 
-        val displayWidth = resources.displayMetrics.widthPixels
-        val bParams = WindowManager.LayoutParams(
-            sizePx,
-            sizePx,
+        val wave = WaveformBarsView(this, Color.parseColor("#D95D39"))
+        waveformView = wave
+
+        val confirm = SymbolButtonView(this, SymbolButtonView.Symbol.CHECK, Color.parseColor("#D95D39")).apply {
+            contentDescription = "Confirm dictation"
+            setOnClickListener {
+                confirmDictation()
+            }
+        }
+        confirmBtn = confirm
+
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            alpha = 0f
+            visibility = View.GONE
+            setPadding(dp(8), 0, dp(8), 0)
+            addView(cancel, LinearLayout.LayoutParams(dp(36), dp(36)))
+            addView(wave, LinearLayout.LayoutParams(0, dp(28), 1f))
+            addView(confirm, LinearLayout.LayoutParams(dp(36), dp(36)))
+        }
+        activeRow = row
+        frame.addView(row, FrameLayout.LayoutParams(expandedWidthPx, idleSizePx, Gravity.CENTER))
+
+        val screenW = resources.displayMetrics.widthPixels
+        val screenH = resources.displayMetrics.heightPixels
+
+        val params = WindowManager.LayoutParams(
+            idleSizePx,
+            idleSizePx,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = displayWidth - sizePx - dp(16)
-            y = resources.displayMetrics.heightPixels / 2
+            x = screenW - idleSizePx - edgeMarginPx
+            y = screenH / 2 - idleSizePx / 2
         }
-        bubbleParams = bParams
+        rootParams = params
 
-        // Drag + tap listener
+        // Smooth drag + edge-snap + tap when collapsed
         var initialX = 0
         var initialY = 0
         var touchX = 0f
         var touchY = 0f
         var moved = false
-        val slop = dp(8)
+        val slop = dp(7)
 
-        container.setOnTouchListener { _, event ->
+        frame.setOnTouchListener { _, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    initialX = bParams.x
-                    initialY = bParams.y
+                    snapAnimator?.cancel()
+                    initialX = params.x
+                    initialY = params.y
                     touchX = event.rawX
                     touchY = event.rawY
                     moved = false
@@ -234,29 +297,21 @@ class OverlayService : Service() {
                     val dy = (event.rawY - touchY).toInt()
                     if (abs(dx) > slop || abs(dy) > slop) moved = true
                     if (moved) {
-                        bParams.x = initialX + dx
-                        bParams.y = (initialY + dy).coerceIn(dp(40), resources.displayMetrics.heightPixels - sizePx - dp(40))
-                        try {
-                            windowManager.updateViewLayout(container, bParams)
-                            positionPill()
-                        } catch (_: Exception) {
-                        }
+                        val maxX = resources.displayMetrics.widthPixels - params.width - edgeMarginPx
+                        val maxY = resources.displayMetrics.heightPixels - idleSizePx - dp(36)
+                        params.x = (initialX + dx).coerceIn(edgeMarginPx, maxOf(edgeMarginPx, maxX))
+                        params.y = (initialY + dy).coerceIn(dp(36), maxOf(dp(36), maxY))
+                        safeUpdateLayout()
                     }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
                     if (!moved) {
-                        toggleDictation()
-                    } else {
-                        // Snap neatly to nearest horizontal edge
-                        val screenW = resources.displayMetrics.widthPixels
-                        val mid = bParams.x + sizePx / 2
-                        bParams.x = if (mid < screenW / 2) dp(12) else screenW - sizePx - dp(12)
-                        try {
-                            windowManager.updateViewLayout(container, bParams)
-                            positionPill()
-                        } catch (_: Exception) {
+                        if (!isExpanded) {
+                            toggleFromIdle()
                         }
+                    } else {
+                        snapToNearestEdge()
                     }
                     true
                 }
@@ -264,132 +319,155 @@ class OverlayService : Service() {
             }
         }
 
-        // Live streaming pill shown above the bubble during dictation
-        val pillBg = GradientDrawable().apply {
-            shape = GradientDrawable.RECTANGLE
-            cornerRadius = dp(16).toFloat()
-            setColor(Color.parseColor("#F00F172A"))
-            setStroke(dp(1), Color.parseColor("#475569"))
-        }
-
-        val statusTv = TextView(this).apply {
-            textSize = 11f
-            setTextColor(Color.parseColor("#22D3EE"))
-            text = "Listening…"
-        }
-        pillStatus = statusTv
-
-        val textTv = TextView(this).apply {
-            textSize = 13.5f
-            setTextColor(Color.WHITE)
-            maxLines = 3
-            text = ""
-        }
-        pillText = textTv
-
-        val pill = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = pillBg
-            setPadding(dp(14), dp(10), dp(14), dp(10))
-            elevation = dp(12).toFloat()
-            visibility = View.GONE
-            addView(statusTv)
-            addView(textTv)
-        }
-        pillView = pill
-
-        val pParams = WindowManager.LayoutParams(
-            minOf(dp(290), resources.displayMetrics.widthPixels - dp(40)),
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.TOP or Gravity.START
-            x = dp(20)
-            y = bParams.y - dp(90)
-        }
-        pillParams = pParams
-
         try {
-            windowManager.addView(container, bParams)
-            windowManager.addView(pill, pParams)
-            positionPill()
+            windowManager.addView(frame, params)
         } catch (e: Exception) {
             Toast.makeText(this, "Overlay error: ${e.message}", Toast.LENGTH_SHORT).show()
             stopSelf()
         }
     }
 
-    private fun positionPill() {
-        val pill = pillView ?: return
-        val pp = pillParams ?: return
-        val bp = bubbleParams ?: return
-        val screenW = resources.displayMetrics.widthPixels
-        pp.x = ((screenW - pp.width) / 2).coerceAtLeast(dp(12))
-        pp.y = (bp.y - dp(96)).coerceAtLeast(dp(48))
-        try {
-            windowManager.updateViewLayout(pill, pp)
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun removeViews() {
-        bubbleView?.let {
-            try {
-                windowManager.removeView(it)
-            } catch (_: Exception) {
-            }
-        }
-        pillView?.let {
-            try {
-                windowManager.removeView(it)
-            } catch (_: Exception) {
-            }
-        }
-        bubbleView = null
-        pillView = null
-    }
-
-    private fun toggleDictation() {
-        val state = app.dictationController.uiState.value
-        if (state.phase == DictationPhase.LISTENING || state.phase == DictationPhase.PREPARING) {
-            app.dictationController.stopAndFinalize(source = com.tinyflow.app.data.NoteSource.BUBBLE) { finalText ->
-                if (finalText.isBlank()) {
-                    showTempPill("No speech detected", "#94A3B8", "")
-                    return@stopAndFinalize
-                }
-                TextInjector.copyToClipboard(this, finalText)
-                showTempPill("✓ Copied & saved to Notes", "#34D399", finalText)
-            }
+    private fun toggleFromIdle() {
+        val phase = app.dictationController.uiState.value.phase
+        if (phase == DictationPhase.LISTENING || phase == DictationPhase.PREPARING) {
+            confirmDictation()
         } else {
             app.dictationController.startDictation(
                 fromOverlay = true,
-                source = com.tinyflow.app.data.NoteSource.BUBBLE,
+                source = NoteSource.BUBBLE,
                 settings = currentSettings
             )
         }
     }
 
-    private fun showTempPill(status: String, hexColor: String, text: String) {
-        val pill = pillView ?: return
-        pillStatus?.setTextColor(Color.parseColor(hexColor))
-        pillStatus?.text = status
-        pillText?.text = text
-        pillText?.visibility = if (text.isEmpty()) View.GONE else View.VISIBLE
-        positionPill()
-        pill.visibility = View.VISIBLE
+    private fun confirmDictation() {
+        app.dictationController.stopAndFinalize(source = NoteSource.BUBBLE) { finalText ->
+            if (finalText.isBlank()) {
+                Toast.makeText(this, "No speech detected", Toast.LENGTH_SHORT).show()
+                return@stopAndFinalize
+            }
+            TextInjector.copyToClipboard(this, finalText)
+            Toast.makeText(this, "Copied & saved to Notes", Toast.LENGTH_SHORT).show()
+        }
+    }
 
-        hideFeedbackRunnable?.let { handler.removeCallbacks(it) }
-        val r = Runnable {
-            if (app.dictationController.uiState.value.phase != DictationPhase.LISTENING &&
-                app.dictationController.uiState.value.phase != DictationPhase.PROCESSING
-            ) {
-                pillView?.visibility = View.GONE
+    private fun snapToNearestEdge() {
+        val params = rootParams ?: return
+        val screenW = resources.displayMetrics.widthPixels
+        val midX = params.x + params.width / 2
+        snappedRight = midX >= screenW / 2
+        val targetX = if (snappedRight) {
+            screenW - params.width - edgeMarginPx
+        } else {
+            edgeMarginPx
+        }
+
+        snapAnimator?.cancel()
+        snapAnimator = ValueAnimator.ofInt(params.x, targetX).apply {
+            duration = 200L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener {
+                params.x = it.animatedValue as Int
+                safeUpdateLayout()
+            }
+            start()
+        }
+    }
+
+    private fun morphTo(expand: Boolean) {
+        if (isExpanded == expand) return
+        isExpanded = expand
+        val params = rootParams ?: return
+        val bg = rootBg ?: return
+        val mark = idleMarkView ?: return
+        val row = activeRow ?: return
+
+        val startW = params.width
+        val endW = if (expand) expandedWidthPx else idleSizePx
+        val startR = if (expand) idleRadiusPx else expandedRadiusPx
+        val endR = if (expand) expandedRadiusPx else idleRadiusPx
+        val startX = params.x
+        val screenW = resources.displayMetrics.widthPixels
+        val endX = if (snappedRight) {
+            (screenW - endW - edgeMarginPx).coerceAtLeast(edgeMarginPx)
+        } else {
+            startX
+        }
+
+        if (expand) {
+            row.visibility = View.VISIBLE
+        }
+
+        morphAnimator?.cancel()
+        morphAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = if (expand) 230L else 190L
+            interpolator = if (expand) OvershootInterpolator(0.75f) else DecelerateInterpolator()
+            addUpdateListener { anim ->
+                val f = anim.animatedValue as Float
+                val clamped = f.coerceIn(0f, 1f)
+                params.width = (startW + (endW - startW) * f).toInt().coerceAtLeast(idleSizePx)
+                params.x = (startX + (endX - startX) * f).toInt()
+                    .coerceIn(edgeMarginPx, maxOf(edgeMarginPx, screenW - params.width - edgeMarginPx))
+                bg.cornerRadius = startR + (endR - startR) * clamped
+
+                if (expand) {
+                    mark.alpha = (1f - clamped * 1.8f).coerceIn(0f, 1f)
+                    row.alpha = ((clamped - 0.25f) / 0.75f).coerceIn(0f, 1f)
+                } else {
+                    mark.alpha = ((clamped - 0.2f) / 0.8f).coerceIn(0f, 1f)
+                    row.alpha = (1f - clamped * 1.8f).coerceIn(0f, 1f)
+                    if (clamped >= 1f) {
+                        row.visibility = View.GONE
+                    }
+                }
+                safeUpdateLayout()
+            }
+            start()
+        }
+    }
+
+    private fun startPulse() {
+        val frame = rootFrame ?: return
+        if (pulseAnimator?.isRunning == true) return
+        rootBg?.setStroke(dp(1), Color.parseColor("#D95D39"))
+        val sx = ObjectAnimator.ofFloat(frame, View.SCALE_X, 1f, 0.94f, 1f).apply {
+            repeatCount = ObjectAnimator.INFINITE
+            duration = 680L
+        }
+        val sy = ObjectAnimator.ofFloat(frame, View.SCALE_Y, 1f, 0.94f, 1f).apply {
+            repeatCount = ObjectAnimator.INFINITE
+            duration = 680L
+        }
+        pulseAnimator = AnimatorSet().apply {
+            playTogether(sx, sy)
+            start()
+        }
+    }
+
+    private fun stopPulse() {
+        pulseAnimator?.cancel()
+        pulseAnimator = null
+        rootFrame?.scaleX = 1f
+        rootFrame?.scaleY = 1f
+    }
+
+    private fun safeUpdateLayout() {
+        val frame = rootFrame ?: return
+        val params = rootParams ?: return
+        try {
+            windowManager.updateViewLayout(frame, params)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun removeViews() {
+        rootFrame?.let {
+            try {
+                windowManager.removeView(it)
+            } catch (_: Exception) {
             }
         }
-        hideFeedbackRunnable = r
-        handler.postDelayed(r, 2400L)
+        rootFrame = null
     }
 
     private fun observeState() {
@@ -402,75 +480,142 @@ class OverlayService : Service() {
             }.collectLatest { (settings, dictation) ->
                 currentSettings = settings
                 app.dictationController.updateSettingsSnapshot(settings)
-                bubbleView?.visibility = View.VISIBLE
 
                 when (dictation.phase) {
                     DictationPhase.LISTENING -> {
-                        bubbleBg?.setColor(Color.parseColor("#FF4F46E5"))
-                        bubbleBg?.setStroke(dp(3), Color.parseColor("#22D3EE"))
-                        bubbleIcon?.setColorFilter(Color.WHITE)
-                        val scale = 1.0f + (dictation.amplitude * 0.14f)
-                        bubbleView?.scaleX = scale
-                        bubbleView?.scaleY = scale
-
-                        hideFeedbackRunnable?.let { handler.removeCallbacks(it) }
-                        pillStatus?.setTextColor(Color.parseColor("#22D3EE"))
-                        pillStatus?.text = "Listening • Tap bubble to copy & save"
-                        pillText?.text = dictation.liveDisplayText.ifBlank { "Speak now…" }
-                        pillText?.visibility = View.VISIBLE
-                        positionPill()
-                        pillView?.visibility = View.VISIBLE
+                        stopPulse()
+                        rootBg?.setStroke(dp(1), Color.parseColor("#D95D39"))
+                        morphTo(expand = true)
+                        waveformView?.setAmplitude(dictation.amplitude)
                     }
                     DictationPhase.PREPARING -> {
-                        bubbleBg?.setColor(Color.parseColor("#E6334155"))
-                        bubbleBg?.setStroke(dp(2), Color.parseColor("#22D3EE"))
-                        bubbleView?.scaleX = 1f
-                        bubbleView?.scaleY = 1f
-                        pillStatus?.setTextColor(Color.parseColor("#22D3EE"))
-                        pillStatus?.text = "Loading TinyASR…"
-                        pillText?.visibility = View.GONE
-                        positionPill()
-                        pillView?.visibility = View.VISIBLE
+                        rootBg?.setStroke(dp(1), Color.parseColor("#D95D39"))
+                        morphTo(expand = true)
+                        waveformView?.setAmplitude(0.18f)
+                        startPulse()
                     }
                     DictationPhase.PROCESSING -> {
-                        bubbleBg?.setColor(Color.parseColor("#E6D97706"))
-                        bubbleBg?.setStroke(dp(2), Color.parseColor("#FDE68A"))
-                        bubbleView?.scaleX = 1f
-                        bubbleView?.scaleY = 1f
-                        pillStatus?.setTextColor(Color.parseColor("#FBBF24"))
-                        pillStatus?.text = "Polishing…"
-                        pillText?.text = dictation.liveDisplayText
-                        pillText?.visibility = if (dictation.liveDisplayText.isEmpty()) View.GONE else View.VISIBLE
-                        positionPill()
-                        pillView?.visibility = View.VISIBLE
+                        waveformView?.setAmplitude(0.12f)
+                        startPulse()
                     }
                     DictationPhase.DONE -> {
-                        bubbleBg?.setColor(Color.parseColor("#E60F172A"))
-                        bubbleBg?.setStroke(dp(2), Color.parseColor("#34D399"))
-                        bubbleIcon?.setColorFilter(Color.parseColor("#E0E7FF"))
-                        bubbleView?.scaleX = 1f
-                        bubbleView?.scaleY = 1f
+                        stopPulse()
+                        rootBg?.setStroke(dp(1), Color.parseColor("#2F6F4E"))
+                        morphTo(expand = false)
+                        handler.postDelayed({
+                            if (app.dictationController.uiState.value.phase == DictationPhase.DONE ||
+                                app.dictationController.uiState.value.phase == DictationPhase.IDLE
+                            ) {
+                                rootBg?.setStroke(dp(1), Color.parseColor("#2A2E35"))
+                            }
+                        }, 900L)
                     }
                     DictationPhase.ERROR -> {
-                        bubbleBg?.setColor(Color.parseColor("#E67F1D1D"))
-                        bubbleBg?.setStroke(dp(2), Color.parseColor("#FCA5A5"))
-                        bubbleView?.scaleX = 1f
-                        bubbleView?.scaleY = 1f
-                        showTempPill("Error", "#FCA5A5", dictation.statusNote)
+                        stopPulse()
+                        rootBg?.setStroke(dp(1), Color.parseColor("#D95D39"))
+                        morphTo(expand = false)
+                        if (dictation.statusNote.isNotBlank()) {
+                            Toast.makeText(this@OverlayService, dictation.statusNote, Toast.LENGTH_SHORT).show()
+                        }
                     }
                     DictationPhase.IDLE -> {
-                        bubbleBg?.setColor(Color.parseColor("#E60F172A"))
-                        bubbleBg?.setStroke(dp(2), Color.parseColor("#818CF8"))
-                        bubbleIcon?.setColorFilter(Color.parseColor("#E0E7FF"))
-                        bubbleView?.scaleX = 1f
-                        bubbleView?.scaleY = 1f
+                        stopPulse()
+                        rootBg?.setStroke(dp(1), Color.parseColor("#2A2E35"))
+                        waveformView?.setAmplitude(0f)
+                        morphTo(expand = false)
                     }
                 }
             }
         }
     }
 
-    private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
+    /**
+     * Minimal 4-bar reactive audio waveform in Burnt Terracotta (#D95D39).
+     */
+    private class WaveformBarsView(context: Context, color: Int) : View(context) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color
+            style = Paint.Style.FILL
+        }
+        private val rect = RectF()
+        private var targetAmp = 0f
+        private var displayAmp = 0f
+        private val weights = floatArrayOf(0.55f, 1.0f, 0.82f, 0.48f)
+
+        fun setAmplitude(amp: Float) {
+            targetAmp = amp.coerceIn(0f, 1f)
+            postInvalidateOnAnimation()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            // Smooth exponential decay/attack
+            displayAmp += (targetAmp - displayAmp) * 0.42f
+
+            val density = resources.displayMetrics.density
+            val barW = 3f * density
+            val gap = 5f * density
+            val totalW = barW * 4f + gap * 3f
+            val startX = (width - totalW) / 2f
+            val maxH = height * 0.78f
+            val minH = 4f * density
+            val radius = barW / 2f
+
+            for (i in 0..3) {
+                val h = (minH + (maxH - minH) * (0.16f + displayAmp * 0.84f) * weights[i])
+                    .coerceIn(minH, maxH)
+                val left = startX + i * (barW + gap)
+                val top = (height - h) / 2f
+                rect.set(left, top, left + barW, top + h)
+                canvas.drawRoundRect(rect, radius, radius, paint)
+            }
+
+            if (abs(targetAmp - displayAmp) > 0.01f) {
+                postInvalidateOnAnimation()
+            }
+        }
+    }
+
+    /**
+     * Crisp geometric × (cancel) or ✓ (confirm) button for the expanded overlay pill.
+     */
+    private class SymbolButtonView(
+        context: Context,
+        private val symbol: Symbol,
+        color: Int
+    ) : View(context) {
+        enum class Symbol { CLOSE, CHECK }
+
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+            strokeWidth = 2f * context.resources.displayMetrics.density
+        }
+
+        init {
+            isClickable = true
+            isFocusable = true
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val cx = width / 2f
+            val cy = height / 2f
+            val r = 5.5f * resources.displayMetrics.density
+            when (symbol) {
+                Symbol.CLOSE -> {
+                    canvas.drawLine(cx - r, cy - r, cx + r, cy + r, paint)
+                    canvas.drawLine(cx + r, cy - r, cx - r, cy + r, paint)
+                }
+                Symbol.CHECK -> {
+                    canvas.drawLine(cx - r * 1.1f, cy, cx - r * 0.2f, cy + r * 0.85f, paint)
+                    canvas.drawLine(cx - r * 0.2f, cy + r * 0.85f, cx + r * 1.15f, cy - r * 0.85f, paint)
+                }
+            }
+        }
+    }
 
     companion object {
         const val CHANNEL_ID = "tinyflow_overlay"
@@ -483,8 +628,7 @@ class OverlayService : Service() {
             private set
 
         fun start(context: Context) {
-            val intent = Intent(context, OverlayService::class.java)
-            context.startForegroundService(intent)
+            context.startForegroundService(Intent(context, OverlayService::class.java))
         }
 
         fun stop(context: Context) {
