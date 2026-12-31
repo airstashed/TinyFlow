@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TinyFlow</string>
+    <string name="accessibility_service_label">TinyFlow Dictation Insert</string>
+    <string name="accessibility_service_description">Detects when you tap a text box so TinyFlow can show the floating dictation bubble and insert your offline TinyASR speech-to-text output directly into any app.</string>
+    <string name="notification_channel_overlay">Floating Dictation</string>
+    <string name="notification_channel_downloads">Model Downloads</string>
+</resources>

@@ -1,0 +1,176 @@
+package com.tinyflow.app.asr
+
+import android.util.Log
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.concurrent.Executors
+
+sealed interface EngineState {
+    data object Unloaded : EngineState
+    data class Loading(val label: String) : EngineState
+    data class Ready(
+        val packFile: String,
+        val languages: List<String>,
+        val chunkMs: Int,
+        val threads: Int
+    ) : EngineState
+    data class Error(val message: String) : EngineState
+}
+
+/**
+ * Owns the native TinyASR model and streaming session on a single dedicated
+ * thread (pinned to the phone's big CPU cores per tinyasr.h recommendations).
+ */
+class TinyAsrEngine {
+    private val workerExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "tinyasr-engine").apply {
+            priority = Thread.MAX_PRIORITY - 1
+        }
+    }
+    private val dispatcher = workerExecutor.asCoroutineDispatcher()
+
+    private var modelHandle: Long = 0L
+    private var loadedPackFile: String? = null
+    private var sessionHandle: Long = 0L
+    private val assembler = TranscriptAssembler()
+
+    private val _state = MutableStateFlow<EngineState>(EngineState.Unloaded)
+    val state: StateFlow<EngineState> = _state.asStateFlow()
+
+    val isReady: Boolean
+        get() = _state.value is EngineState.Ready
+
+    suspend fun loadModel(
+        packFile: String,
+        asrFile: File,
+        vadFile: File,
+        paraFile: File?,
+        threads: Int = 0
+    ): Result<List<String>> = withContext(dispatcher) {
+        if (modelHandle != 0L && loadedPackFile == packFile) {
+            val current = _state.value
+            if (current is EngineState.Ready) {
+                return@withContext Result.success(current.languages)
+            }
+        }
+
+        _state.value = EngineState.Loading("Loading $packFile…")
+
+        try {
+            closeSessionInternal()
+            if (modelHandle != 0L) {
+                TinyAsrNative.nativeFree(modelHandle)
+                modelHandle = 0L
+                loadedPackFile = null
+            }
+
+            val bigCores = TinyAsrNative.nativePinToBigCores()
+            val effectiveThreads = if (threads > 0) threads else if (bigCores > 0) bigCores else 2
+
+            val handle = TinyAsrNative.nativeLoadFile(
+                asrPath = asrFile.absolutePath,
+                vadPath = vadFile.absolutePath,
+                paraPath = paraFile?.takeIf { it.exists() }?.absolutePath
+            )
+            TinyAsrNative.nativeSetThreads(handle, effectiveThreads)
+
+            val langCount = TinyAsrNative.nativeLangCount(handle)
+            val languages = (0 until langCount).mapNotNull { idx ->
+                TinyAsrNative.nativeLang(handle, idx)
+            }
+            val chunkMs = TinyAsrNative.nativeChunkMs(handle)
+
+            modelHandle = handle
+            loadedPackFile = packFile
+            _state.value = EngineState.Ready(
+                packFile = packFile,
+                languages = languages,
+                chunkMs = chunkMs,
+                threads = effectiveThreads
+            )
+            Log.i(TAG, "Loaded $packFile with languages=$languages chunkMs=$chunkMs threads=$effectiveThreads")
+            Result.success(languages)
+        } catch (t: Throwable) {
+            val msg = t.message ?: "Failed to load TinyASR model"
+            Log.e(TAG, "loadModel error", t)
+            _state.value = EngineState.Error(msg)
+            Result.failure(t)
+        }
+    }
+
+    suspend fun startSession(
+        lang: String,
+        beam: Int = 4,
+        lowCpu: Boolean = false
+    ): Result<Unit> = withContext(dispatcher) {
+        if (modelHandle == 0L) {
+            return@withContext Result.failure(IllegalStateException("Model not loaded"))
+        }
+        try {
+            closeSessionInternal()
+            assembler.reset()
+            sessionHandle = TinyAsrNative.nativeSessionNew(
+                modelHandle = modelHandle,
+                lang = lang,
+                beam = beam,
+                lowCpu = lowCpu
+            )
+            Result.success(Unit)
+        } catch (t: Throwable) {
+            Log.e(TAG, "startSession failed for lang=$lang", t)
+            Result.failure(t)
+        }
+    }
+
+    suspend fun pushAudio(pcm: FloatArray, count: Int): TranscriptSnapshot? = withContext(dispatcher) {
+        val handle = sessionHandle
+        if (handle == 0L) return@withContext null
+        val json = TinyAsrNative.nativeSessionPush(handle, pcm, count)
+        assembler.applyEventsJson(json)
+    }
+
+    suspend fun finishSession(): TranscriptSnapshot = withContext(dispatcher) {
+        val handle = sessionHandle
+        if (handle == 0L) {
+            return@withContext assembler.snapshot()
+        }
+        val json = TinyAsrNative.nativeSessionFinish(handle)
+        val snap = assembler.applyEventsJson(json)
+        closeSessionInternal()
+        snap
+    }
+
+    suspend fun cancelSession() = withContext(dispatcher) {
+        closeSessionInternal()
+        assembler.reset()
+    }
+
+    private fun closeSessionInternal() {
+        val s = sessionHandle
+        sessionHandle = 0L
+        if (s != 0L) {
+            TinyAsrNative.nativeSessionFree(s)
+        }
+    }
+
+    fun release() {
+        workerExecutor.execute {
+            closeSessionInternal()
+            if (modelHandle != 0L) {
+                TinyAsrNative.nativeFree(modelHandle)
+                modelHandle = 0L
+                loadedPackFile = null
+            }
+            _state.value = EngineState.Unloaded
+        }
+        workerExecutor.shutdown()
+    }
+
+    companion object {
+        private const val TAG = "TinyAsrEngine"
+    }
+}

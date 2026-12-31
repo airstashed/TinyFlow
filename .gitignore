@@ -1,0 +1,16 @@
+# Build artifacts
+build/
+app/build/
+.gradle/
+.cxx/
+app/.cxx/
+*.apk
+*.aab
+
+# Local environment
+local.properties
+.idea/
+*.iml
+
+# Keep prebuilt tinyasr libs/headers and bundled assets, skip nested git clone
+third_party/

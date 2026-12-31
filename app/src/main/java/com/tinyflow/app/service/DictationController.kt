@@ -1,0 +1,274 @@
+package com.tinyflow.app.service
+
+import android.content.Context
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.util.Log
+import com.tinyflow.app.asr.AudioRecorder
+import com.tinyflow.app.asr.SmartTextProcessor
+import com.tinyflow.app.asr.TinyAsrEngine
+import com.tinyflow.app.data.UserSettings
+import com.tinyflow.app.models.ModelManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+enum class DictationPhase {
+    IDLE,
+    PREPARING,
+    LISTENING,
+    PROCESSING,
+    DONE,
+    ERROR
+}
+
+data class DictationUiState(
+    val phase: DictationPhase = DictationPhase.IDLE,
+    val amplitude: Float = 0f,
+    val committedText: String = "",
+    val partialText: String = "",
+    val rawTranscript: String = "",
+    val finalTranscript: String = "",
+    val statusNote: String = "",
+    val fromOverlay: Boolean = false
+) {
+    val liveDisplayText: String
+        get() = when {
+            phase == DictationPhase.LISTENING || phase == DictationPhase.PROCESSING -> {
+                if (committedText.isEmpty()) partialText
+                else if (partialText.isEmpty()) committedText
+                else "$committedText $partialText"
+            }
+            finalTranscript.isNotEmpty() -> finalTranscript
+            else -> committedText
+        }
+}
+
+/**
+ * Coordinates AudioRecorder, TinyAsrEngine, and SmartTextProcessor as a single
+ * shared state machine used by both MainActivity and the floating OverlayService.
+ */
+class DictationController(
+    private val context: Context,
+    private val engine: TinyAsrEngine,
+    private val modelManager: ModelManager
+) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val recorder = AudioRecorder()
+
+    private val _uiState = MutableStateFlow(DictationUiState())
+    val uiState: StateFlow<DictationUiState> = _uiState.asStateFlow()
+
+    private var audioChannel: Channel<Pair<FloatArray, Int>>? = null
+    private var consumerJob: Job? = null
+    private var activeSettings: UserSettings = UserSettings()
+    private var isStopping = false
+
+    fun updateSettingsSnapshot(settings: UserSettings) {
+        activeSettings = settings
+    }
+
+    suspend fun ensureModelLoaded(settings: UserSettings = activeSettings): Result<List<String>> {
+        modelManager.ensureBundledAssets()
+        val packFile = settings.activePack
+        val asrFile = modelManager.getPackFile(packFile)
+        if (!asrFile.exists()) {
+            return Result.failure(IllegalStateException("Language pack $packFile is not downloaded yet"))
+        }
+        return engine.loadModel(
+            packFile = packFile,
+            asrFile = asrFile,
+            vadFile = modelManager.getVadFile(),
+            paraFile = modelManager.getParaFile(),
+            threads = settings.threads
+        )
+    }
+
+    fun startDictation(fromOverlay: Boolean, settings: UserSettings = activeSettings) {
+        val current = _uiState.value.phase
+        if (current == DictationPhase.LISTENING || current == DictationPhase.PREPARING || current == DictationPhase.PROCESSING) {
+            return
+        }
+        activeSettings = settings
+        isStopping = false
+
+        _uiState.value = DictationUiState(
+            phase = DictationPhase.PREPARING,
+            statusNote = "Preparing TinyASR…",
+            fromOverlay = fromOverlay
+        )
+
+        scope.launch {
+            val loadResult = ensureModelLoaded(settings)
+            if (loadResult.isFailure) {
+                val msg = loadResult.exceptionOrNull()?.message ?: "Could not load model"
+                _uiState.value = DictationUiState(
+                    phase = DictationPhase.ERROR,
+                    statusNote = msg,
+                    fromOverlay = fromOverlay
+                )
+                return@launch
+            }
+
+            val loadedLangs = loadResult.getOrNull().orEmpty()
+            val chosenLang = loadedLangs.firstOrNull { it.equals(settings.activeLang, ignoreCase = true) }
+                ?: loadedLangs.firstOrNull()
+                ?: settings.activeLang
+
+            val sessionResult = engine.startSession(
+                lang = chosenLang,
+                beam = settings.beamWidth,
+                lowCpu = false
+            )
+            if (sessionResult.isFailure) {
+                val msg = sessionResult.exceptionOrNull()?.message ?: "Could not start ASR session"
+                _uiState.value = DictationUiState(
+                    phase = DictationPhase.ERROR,
+                    statusNote = msg,
+                    fromOverlay = fromOverlay
+                )
+                return@launch
+            }
+
+            if (settings.hapticFeedback) vibrateTick(28L)
+
+            val channel = Channel<Pair<FloatArray, Int>>(capacity = Channel.UNLIMITED)
+            audioChannel = channel
+
+            _uiState.value = DictationUiState(
+                phase = DictationPhase.LISTENING,
+                statusNote = "Listening ($chosenLang)…",
+                fromOverlay = fromOverlay
+            )
+
+            consumerJob = scope.launch(Dispatchers.Default) {
+                for ((pcm, count) in channel) {
+                    val snap = engine.pushAudio(pcm, count) ?: continue
+                    _uiState.value = _uiState.value.copy(
+                        committedText = snap.committedText,
+                        partialText = snap.partialText
+                    )
+                }
+            }
+
+            recorder.start(
+                scope = scope,
+                onChunk = { pcm, count ->
+                    channel.trySend(pcm to count)
+                },
+                onAmplitude = { level ->
+                    if (_uiState.value.phase == DictationPhase.LISTENING) {
+                        _uiState.value = _uiState.value.copy(amplitude = level)
+                    }
+                },
+                onError = { err ->
+                    Log.e(TAG, "AudioRecord error", err)
+                    _uiState.value = _uiState.value.copy(
+                        phase = DictationPhase.ERROR,
+                        amplitude = 0f,
+                        statusNote = err.message ?: "Microphone error"
+                    )
+                }
+            )
+        }
+    }
+
+    fun stopAndFinalize(onFinalized: ((String) -> Unit)? = null) {
+        if (isStopping) return
+        val phase = _uiState.value.phase
+        if (phase != DictationPhase.LISTENING && phase != DictationPhase.PREPARING) return
+        isStopping = true
+
+        recorder.stop()
+        val channel = audioChannel
+        audioChannel = null
+        channel?.close()
+
+        if (activeSettings.hapticFeedback) vibrateTick(20L)
+
+        _uiState.value = _uiState.value.copy(
+            phase = DictationPhase.PROCESSING,
+            amplitude = 0f,
+            statusNote = "Second-pass polishing…"
+        )
+
+        scope.launch {
+            try {
+                consumerJob?.join()
+                consumerJob = null
+
+                val finalSnap = engine.finishSession()
+                val raw = finalSnap.fullText.ifBlank { finalSnap.committedText }
+                val cleaned = SmartTextProcessor.process(raw, activeSettings.toCleanupOptions())
+
+                _uiState.value = _uiState.value.copy(
+                    phase = DictationPhase.DONE,
+                    amplitude = 0f,
+                    committedText = finalSnap.committedText,
+                    partialText = "",
+                    rawTranscript = raw,
+                    finalTranscript = cleaned,
+                    statusNote = if (cleaned.isEmpty()) "No speech detected" else "Ready"
+                )
+                onFinalized?.invoke(cleaned)
+            } catch (t: Throwable) {
+                Log.e(TAG, "Finalize error", t)
+                _uiState.value = _uiState.value.copy(
+                    phase = DictationPhase.ERROR,
+                    amplitude = 0f,
+                    statusNote = t.message ?: "Transcription error"
+                )
+            } finally {
+                isStopping = false
+            }
+        }
+    }
+
+    fun cancelDictation() {
+        isStopping = false
+        recorder.stop()
+        audioChannel?.close()
+        audioChannel = null
+        consumerJob?.cancel()
+        consumerJob = null
+        scope.launch {
+            engine.cancelSession()
+        }
+        _uiState.value = DictationUiState(phase = DictationPhase.IDLE)
+    }
+
+    fun clearTranscript() {
+        if (_uiState.value.phase == DictationPhase.LISTENING) return
+        _uiState.value = DictationUiState(phase = DictationPhase.IDLE)
+    }
+
+    fun setStatusNote(note: String) {
+        _uiState.value = _uiState.value.copy(statusNote = note)
+    }
+
+    private fun vibrateTick(durationMs: Long) {
+        try {
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                vm?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+            vibrator?.vibrate(VibrationEffect.createOneShot(durationMs, VibrationEffect.DEFAULT_AMPLITUDE))
+        } catch (_: Exception) {
+        }
+    }
+
+    companion object {
+        private const val TAG = "DictationController"
+    }
+}
