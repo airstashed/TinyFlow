@@ -60,14 +60,17 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="v1.3.0"
+          cat <<'EOF' > release_notes.md
+          Two flavors built from the same TinyFlow v1.3 source:
+          - **TinyFlow-safe-debug.apk** — Play Protect-friendly (no Accessibility). Uses **TinyFlow Voice Keyboard** for direct chat typing + clipboard floating overlay.
+          - **TinyFlow-direct-insert-debug.apk** — Includes **Accessibility Service** so the floating squircle writes straight into WhatsApp, Gmail, Teams, and Notes (install via `adb` or with Play Protect temporarily paused).
+
+          New in v1.3: Custom Vocabulary (TinyASR native context biasing), Voice Snippets, and Auto-Formatted Numbered Lists.
+          EOF
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" TinyFlow-safe-debug.apk TinyFlow-direct-insert-debug.apk TinyFlow-v1-debug.apk --clobber
           else
             gh release create "$TAG" TinyFlow-safe-debug.apk TinyFlow-direct-insert-debug.apk TinyFlow-v1-debug.apk \
               --title "TinyFlow v1.3.0 (Safe + Direct Insert APKs)" \
-              --notes "Two flavors built from the same TinyFlow v1.3 source:
-- **TinyFlow-safe-debug.apk** — Play Protect–friendly (no Accessibility). Uses **TinyFlow Voice Keyboard** for direct chat typing + clipboard floating overlay.
-- **TinyFlow-direct-insert-debug.apk** — Includes **Accessibility Service** so the floating squircle writes straight into WhatsApp/Gmail/Teams/Notes (install via \`adb\` or with Play Protect temporarily paused).
-
-New in v1.3: Custom Vocabulary (TinyASR native context biasing), Voice Snippets, and Auto-Formatted Numbered Lists."
+              --notes-file release_notes.md
           fi
