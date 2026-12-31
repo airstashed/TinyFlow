@@ -56,6 +56,9 @@ fun SettingsScreen(
     onUpdateAutoCapitalize: (Boolean) -> Unit,
     onUpdateCustomVocabulary: (String) -> Unit,
     onUpdateSnippets: (List<VoiceSnippet>) -> Unit,
+    onUpdateAutoDetectLang: (Boolean) -> Unit,
+    onUpdateAutoShowInTextFields: (Boolean) -> Unit,
+    onUpdateAutoReturnKeyboard: (Boolean) -> Unit,
     onUpdateAutoSaveNotes: (Boolean) -> Unit,
     onUpdateHaptic: (Boolean) -> Unit,
     onUpdateBeam: (Int) -> Unit,
@@ -122,8 +125,8 @@ fun SettingsScreen(
             )
             HorizontalDivider(thickness = 1.dp, color = palette.border)
             EditorialToggleRow(
-                title = "Format numbered lists",
-                subtitle = "Turns “1. apples 2. bananas” into a clean list",
+                title = "Format numbered & bullet lists",
+                subtitle = "Handles “1. apples 2. bananas” and “bullet point …”",
                 checked = settings.formatLists,
                 enabled = settings.smartCleanupEnabled,
                 onCheckedChange = onUpdateFormatLists
@@ -135,6 +138,31 @@ fun SettingsScreen(
                 checked = settings.autoCapitalize,
                 enabled = settings.smartCleanupEnabled,
                 onCheckedChange = onUpdateAutoCapitalize
+            )
+        }
+
+        EditorialSection(title = "AUTOMATION") {
+            EditorialToggleRow(
+                title = "Auto-detect language (tinylid)",
+                subtitle = "Detects spoken language across the active pack offline",
+                checked = settings.autoDetectLanguage,
+                onCheckedChange = onUpdateAutoDetectLang
+            )
+            if (OverlayTextInserter.supportsDirectInsert) {
+                HorizontalDivider(thickness = 1.dp, color = palette.border)
+                EditorialToggleRow(
+                    title = "Auto-show overlay in text fields",
+                    subtitle = "Shows the squircle only when typing in another app",
+                    checked = settings.autoShowOverlayOnlyInTextFields,
+                    onCheckedChange = onUpdateAutoShowInTextFields
+                )
+            }
+            HorizontalDivider(thickness = 1.dp, color = palette.border)
+            EditorialToggleRow(
+                title = "Return to previous keyboard",
+                subtitle = "Switches back to Gboard after Voice Keyboard inserts text",
+                checked = settings.autoReturnKeyboard,
+                onCheckedChange = onUpdateAutoReturnKeyboard
             )
         }
 
@@ -383,7 +411,7 @@ fun SettingsScreen(
         ) {
             val modeLabel = if (OverlayTextInserter.supportsDirectInsert) "DIRECT INSERT" else "SAFE"
             Text(
-                text = "TINYFLOW v1.3 · $modeLabel · TINYASR API v$tinyAsrVersion",
+                text = "TINYFLOW v1.4 · $modeLabel · TINYASR API v$tinyAsrVersion",
                 fontFamily = MonoFont,
                 fontSize = 10.5.sp,
                 color = palette.textSecondary,

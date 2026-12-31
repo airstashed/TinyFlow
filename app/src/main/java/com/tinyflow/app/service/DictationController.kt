@@ -86,6 +86,10 @@ class DictationController(
     private var consumerJob: Job? = null
     private var activeSettings: UserSettings = UserSettings()
     private var activeSource: NoteSource = NoteSource.DICTATION
+    private var activeLangUsed: String = "en"
+    private var activePackLangs: List<String> = emptyList()
+    private val capturedAudioChunks = mutableListOf<FloatArray>()
+    private var capturedSampleCount = 0
     private var isStopping = false
 
     fun updateSettingsSnapshot(settings: UserSettings) {
@@ -120,6 +124,8 @@ class DictationController(
         activeSettings = settings
         activeSource = source
         isStopping = false
+        capturedAudioChunks.clear()
+        capturedSampleCount = 0
 
         _uiState.value = DictationUiState(
             phase = DictationPhase.PREPARING,
@@ -140,9 +146,15 @@ class DictationController(
             }
 
             val loadedLangs = loadResult.getOrNull().orEmpty()
+            activePackLangs = loadedLangs
             val chosenLang = loadedLangs.firstOrNull { it.equals(settings.activeLang, ignoreCase = true) }
                 ?: loadedLangs.firstOrNull()
                 ?: settings.activeLang
+            activeLangUsed = chosenLang
+
+            if (settings.autoDetectLanguage && loadedLangs.size > 1) {
+                engine.ensureLidLoaded(modelManager.getLidFile(), modelManager.getVadFile())
+            }
 
             val sessionResult = engine.startSession(
                 lang = chosenLang,
@@ -172,7 +184,13 @@ class DictationController(
             )
 
             consumerJob = scope.launch(Dispatchers.Default) {
+                val keepForLid = settings.autoDetectLanguage && loadedLangs.size > 1
+                val maxSamples = 16000 * 30 // cap at 30 s (~1.9 MB) for LID + fast re-decode
                 for ((pcm, count) in channel) {
+                    if (keepForLid && capturedSampleCount < maxSamples) {
+                        capturedAudioChunks.add(pcm.copyOf(count))
+                        capturedSampleCount += count
+                    }
                     val snap = engine.pushAudio(pcm, count) ?: continue
                     _uiState.value = _uiState.value.copy(
                         committedText = snap.committedText,
@@ -230,9 +248,48 @@ class DictationController(
 
                 val startNs = System.nanoTime()
                 val finalSnap = engine.finishSession()
-                val latencyMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
+                var raw = finalSnap.fullText.ifBlank { finalSnap.committedText }
+                var resolvedLang = activeLangUsed
 
-                val raw = finalSnap.fullText.ifBlank { finalSnap.committedText }
+                // Optional tinylid spoken language detection across active pack's languages
+                if (activeSettings.autoDetectLanguage &&
+                    activePackLangs.size > 1 &&
+                    capturedSampleCount >= 8000
+                ) {
+                    val flat = FloatArray(capturedSampleCount)
+                    var pos = 0
+                    for (chunk in capturedAudioChunks) {
+                        chunk.copyInto(flat, pos)
+                        pos += chunk.size
+                    }
+                    val detected = engine.detectLanguage(flat, flat.size, activePackLangs)
+                    if (detected != null &&
+                        detected.second >= 0.55f &&
+                        !detected.first.equals(resolvedLang, ignoreCase = true)
+                    ) {
+                        val newLang = detected.first
+                        Log.i(TAG, "tinylid switched language $resolvedLang -> $newLang (p=${detected.second})")
+                        val words = mutableListOf<TranscriptWord>()
+                        val redecode = engine.transcribeFileStream(
+                            lang = newLang,
+                            beam = activeSettings.beamWidth,
+                            pumpAudio = { emit -> emit(flat, flat.size) },
+                            onWordsJson = { json -> words.addAll(TranscriptAssembler.parseWordsArrayJson(json)) },
+                            onProgress = {}
+                        )
+                        if (redecode.isSuccess) {
+                            val altRaw = TranscriptAssembler.formatWords(words)
+                            if (altRaw.isNotBlank()) {
+                                raw = altRaw
+                                resolvedLang = newLang
+                            }
+                        }
+                    }
+                }
+                capturedAudioChunks.clear()
+                capturedSampleCount = 0
+
+                val latencyMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(1L)
                 val cleaned = SmartTextProcessor.process(raw, activeSettings.toCleanupOptions())
 
                 var saved = false
@@ -240,7 +297,7 @@ class DictationController(
                     notesRepository.addNote(
                         content = cleaned,
                         source = source,
-                        language = activeSettings.activeLang,
+                        language = resolvedLang,
                         latencyMs = latencyMs
                     )
                     saved = true
@@ -255,8 +312,8 @@ class DictationController(
                     finalTranscript = cleaned,
                     statusNote = when {
                         cleaned.isEmpty() -> "No speech detected"
-                        saved -> "${latencyMs} ms • Saved"
-                        else -> "${latencyMs} ms"
+                        saved -> "${latencyMs} ms · $resolvedLang · Saved"
+                        else -> "${latencyMs} ms · $resolvedLang"
                     }
                 )
                 onFinalized?.invoke(cleaned)

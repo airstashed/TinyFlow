@@ -28,6 +28,7 @@ object ModelCatalog {
     const val DEFAULT_LANG = "en"
     const val VAD_FILE = "silero_vad.onnx"
     const val PARA_FILE = "tinypar.tpar"
+    const val LID_FILE = "tinylid.bin"
 
     val packs: List<ModelPack> = listOf(
         ModelPack(

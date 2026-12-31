@@ -226,6 +226,14 @@ class TinyFlowImeService : InputMethodService() {
                         ic.commitText("$leadSpace$finalText", 1)
                         statusLabel?.setTextColor(Color.parseColor("#5FA67F"))
                         statusLabel?.text = "INSERTED"
+                        if (currentSettings.autoReturnKeyboard) {
+                            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                                switchToPreviousInputMethod()
+                            } else {
+                                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                                imm?.showInputMethodPicker()
+                            }
+                        }
                     } else {
                         TextInjector.copyToClipboard(this, finalText)
                         statusLabel?.setTextColor(Color.parseColor("#5FA67F"))

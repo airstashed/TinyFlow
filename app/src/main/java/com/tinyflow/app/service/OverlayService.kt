@@ -273,13 +273,21 @@ class OverlayService : Service() {
         }
         rootParams = params
 
-        // Smooth drag + edge-snap + tap when collapsed
+        // Smooth drag + edge-snap + tap OR hold-to-talk when collapsed
         var initialX = 0
         var initialY = 0
         var touchX = 0f
         var touchY = 0f
         var moved = false
+        var holdingToTalk = false
         val slop = dp(7)
+        val holdRunnable = Runnable {
+            if (!moved && !isExpanded) {
+                holdingToTalk = true
+                frame.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                toggleFromIdle()
+            }
+        }
 
         frame.setOnTouchListener { _, event ->
             when (event.actionMasked) {
@@ -290,13 +298,20 @@ class OverlayService : Service() {
                     touchX = event.rawX
                     touchY = event.rawY
                     moved = false
+                    holdingToTalk = false
+                    if (!isExpanded) {
+                        handler.postDelayed(holdRunnable, 320L)
+                    }
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val dx = (event.rawX - touchX).toInt()
                     val dy = (event.rawY - touchY).toInt()
-                    if (abs(dx) > slop || abs(dy) > slop) moved = true
-                    if (moved) {
+                    if (abs(dx) > slop || abs(dy) > slop) {
+                        moved = true
+                        handler.removeCallbacks(holdRunnable)
+                    }
+                    if (moved && !holdingToTalk) {
                         val maxX = resources.displayMetrics.widthPixels - params.width - edgeMarginPx
                         val maxY = resources.displayMetrics.heightPixels - idleSizePx - dp(36)
                         params.x = (initialX + dx).coerceIn(edgeMarginPx, maxOf(edgeMarginPx, maxX))
@@ -305,12 +320,19 @@ class OverlayService : Service() {
                     }
                     true
                 }
-                MotionEvent.ACTION_UP -> {
-                    if (!moved) {
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    handler.removeCallbacks(holdRunnable)
+                    if (holdingToTalk) {
+                        holdingToTalk = false
+                        val phase = app.dictationController.uiState.value.phase
+                        if (phase == DictationPhase.LISTENING || phase == DictationPhase.PREPARING) {
+                            confirmDictation()
+                        }
+                    } else if (!moved && event.actionMasked == MotionEvent.ACTION_UP) {
                         if (!isExpanded) {
                             toggleFromIdle()
                         }
-                    } else {
+                    } else if (moved) {
                         snapToNearestEdge()
                     }
                     true

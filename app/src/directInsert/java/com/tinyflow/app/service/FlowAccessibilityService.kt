@@ -6,10 +6,14 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Included ONLY in the directInsert flavor so the floating overlay can write
- * finalized TinyASR text directly into WhatsApp, Gmail, Teams, Notes, Chrome, etc.
+ * Included ONLY in the directInsert flavor so the floating overlay can:
+ * 1. Auto-show only when a text box is focused (Wispr Flow behavior)
+ * 2. Write finalized TinyASR text directly into WhatsApp, Gmail, Teams, Notes, Chrome, etc.
  */
 class FlowAccessibilityService : AccessibilityService() {
 
@@ -23,33 +27,47 @@ class FlowAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         val pkg = event.packageName?.toString()
-        if (pkg == packageName) return
+
+        if (pkg == packageName) {
+            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                _isTextFieldFocused.value = false
+            }
+            return
+        }
 
         when (event.eventType) {
             AccessibilityEvent.TYPE_VIEW_FOCUSED,
             AccessibilityEvent.TYPE_VIEW_CLICKED,
-            AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED,
+            AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED -> {
+                val node = findFocusedEditableNode()
+                val editable = node != null || (event.source?.isEditable == true)
+                _isTextFieldFocused.value = editable
+                if (node != null) lastFocusedEditable = node
+            }
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
                 val node = findFocusedEditableNode()
-                if (node != null) {
-                    lastFocusedEditable = node
-                }
+                _isTextFieldFocused.value = node != null
+                if (node != null) lastFocusedEditable = node
             }
             else -> Unit
         }
     }
 
-    override fun onInterrupt() = Unit
+    override fun onInterrupt() {
+        _isTextFieldFocused.value = false
+    }
 
     override fun onUnbind(intent: Intent?): Boolean {
         instance = null
         lastFocusedEditable = null
+        _isTextFieldFocused.value = false
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
         instance = null
         lastFocusedEditable = null
+        _isTextFieldFocused.value = false
         super.onDestroy()
     }
 
@@ -89,7 +107,6 @@ class FlowAccessibilityService : AccessibilityService() {
                 }
                 return "Copied & saved"
             } catch (_: Exception) {
-                // Node went stale; fall back to clipboard
             }
         }
         TextInjector.copyToClipboard(context, clean)
@@ -143,5 +160,8 @@ class FlowAccessibilityService : AccessibilityService() {
         @Volatile
         var instance: FlowAccessibilityService? = null
             private set
+
+        private val _isTextFieldFocused = MutableStateFlow(false)
+        val isTextFieldFocused: StateFlow<Boolean> = _isTextFieldFocused.asStateFlow()
     }
 }

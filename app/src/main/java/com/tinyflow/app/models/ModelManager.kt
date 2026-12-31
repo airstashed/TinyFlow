@@ -46,6 +46,7 @@ class ModelManager(private val context: Context) {
     fun getPackFile(fileName: String): File = File(modelsDir, fileName)
     fun getVadFile(): File = File(modelsDir, ModelCatalog.VAD_FILE)
     fun getParaFile(): File = File(modelsDir, ModelCatalog.PARA_FILE)
+    fun getLidFile(): File = File(modelsDir, ModelCatalog.LID_FILE)
 
     fun isInstalled(fileName: String): Boolean {
         val f = getPackFile(fileName)
@@ -61,12 +62,13 @@ class ModelManager(private val context: Context) {
     }
 
     /**
-     * Ensures the bundled offline English pack (en-ru-uk.tzf), Silero VAD, and
-     * tinypar paragraph model are extracted from APK assets into internal storage.
+     * Ensures the bundled offline English pack (en-ru-uk.tzf), Silero VAD,
+     * tinypar paragraph model, and tinylid LID model are extracted into internal storage.
      */
     suspend fun ensureBundledAssets() = withContext(Dispatchers.IO) {
         extractAssetIfMissing(ModelCatalog.VAD_FILE, getVadFile(), 100_000L)
         extractAssetIfMissing(ModelCatalog.PARA_FILE, getParaFile(), 100_000L)
+        extractAssetIfMissing(ModelCatalog.LID_FILE, getLidFile(), 500_000L)
         extractAssetIfMissing(ModelCatalog.DEFAULT_PACK, getPackFile(ModelCatalog.DEFAULT_PACK), 5_000_000L)
         refreshInstalled()
     }

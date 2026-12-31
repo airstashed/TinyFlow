@@ -81,4 +81,11 @@ class SmartTextProcessorTest {
         val got = SmartTextProcessor.process("Send to my work email and my email.", opts)
         assertEquals("Send to work@company.com and personal@example.com.", got)
     }
+
+    @Test
+    fun formatsSpokenBulletLists() {
+        val raw = "Groceries bullet point milk bullet point eggs bullet point bread"
+        val got = SmartTextProcessor.process(raw)
+        assertEquals("Groceries:\n• Milk\n• Eggs\n• Bread", got)
+    }
 }

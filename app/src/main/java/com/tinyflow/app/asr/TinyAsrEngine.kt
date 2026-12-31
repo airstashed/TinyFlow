@@ -34,6 +34,7 @@ class TinyAsrEngine {
     private val dispatcher = workerExecutor.asCoroutineDispatcher()
 
     private var modelHandle: Long = 0L
+    private var lidHandle: Long = 0L
     private var loadedPackFile: String? = null
     private var sessionHandle: Long = 0L
     private val assembler = TranscriptAssembler()
@@ -43,6 +44,42 @@ class TinyAsrEngine {
 
     val isReady: Boolean
         get() = _state.value is EngineState.Ready
+
+    suspend fun ensureLidLoaded(lidFile: File, vadFile: File): Boolean = withContext(dispatcher) {
+        if (lidHandle != 0L) return@withContext true
+        if (!lidFile.exists()) return@withContext false
+        return@withContext try {
+            val h = TinyAsrNative.nativeLidLoadFile(
+                lidFile.absolutePath,
+                vadFile.takeIf { it.exists() }?.absolutePath
+            )
+            lidHandle = h
+            h != 0L
+        } catch (t: Throwable) {
+            Log.e(TAG, "ensureLidLoaded error", t)
+            false
+        }
+    }
+
+    /**
+     * Detects the most likely spoken language from candidates (comma-separated codes).
+     * Returns Pair(langCode, probability) or null when no speech / LID not loaded.
+     */
+    suspend fun detectLanguage(
+        pcm: FloatArray,
+        count: Int,
+        candidates: List<String>
+    ): Pair<String, Float>? = withContext(dispatcher) {
+        val h = lidHandle
+        if (h == 0L || count <= 0 || candidates.isEmpty()) return@withContext null
+        val csv = candidates.joinToString(",")
+        val raw = TinyAsrNative.nativeLidDetect(h, pcm, count, csv)
+        if (raw.isBlank() || !raw.contains('|')) return@withContext null
+        val parts = raw.split('|', limit = 2)
+        val lang = parts[0].trim()
+        val prob = parts[1].toFloatOrNull() ?: 0f
+        if (lang.isEmpty()) null else lang to prob
+    }
 
     suspend fun loadModel(
         packFile: String,
@@ -225,6 +262,10 @@ class TinyAsrEngine {
                 TinyAsrNative.nativeFree(modelHandle)
                 modelHandle = 0L
                 loadedPackFile = null
+            }
+            if (lidHandle != 0L) {
+                TinyAsrNative.nativeLidFree(lidHandle)
+                lidHandle = 0L
             }
             _state.value = EngineState.Unloaded
         }

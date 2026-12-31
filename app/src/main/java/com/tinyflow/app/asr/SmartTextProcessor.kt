@@ -81,6 +81,9 @@ object SmartTextProcessor {
     // Matches inline "1. ... 2. ..." or "1) ... 2) ..." sequences
     private val inlineListMarkerRegex = Regex("""(?<!\S)(\d)[.)]\s+""")
 
+    // Matches spoken "bullet point ..." or "bullet ..." markers
+    private val bulletMarkerRegex = Regex("""(?i)\bbullet(?:\s+point)?\b[,.:]?\s+""")
+
     fun process(raw: String, options: SmartCleanupOptions = SmartCleanupOptions()): String {
         if (raw.isBlank()) return raw.trim()
 
@@ -100,6 +103,7 @@ object SmartTextProcessor {
             }
 
             if (options.formatLists) {
+                text = formatBulletLists(text)
                 text = formatNumberedLists(text)
             }
 
@@ -144,6 +148,33 @@ object SmartTextProcessor {
         text = fillerWordRegex.replace(text, "")
         text = stutterRegex.replace(text) { m -> m.groupValues[1] }
         return text
+    }
+
+    /**
+     * Converts spoken bullet lists like:
+     * "Groceries bullet point milk bullet point eggs bullet point bread"
+     * into clean multiline bullets.
+     */
+    private fun formatBulletLists(input: String): String {
+        val markers = bulletMarkerRegex.findAll(input).toList()
+        if (markers.size < 2) return input
+
+        val sb = StringBuilder()
+        val lead = input.substring(0, markers[0].range.first).trim().trimEnd(',', ';', '.')
+        if (lead.isNotEmpty()) {
+            sb.append(if (lead.endsWith(":")) lead else "$lead:")
+            sb.append('\n')
+        }
+        for (i in markers.indices) {
+            val start = markers[i].range.last + 1
+            val end = if (i + 1 < markers.size) markers[i + 1].range.first else input.length
+            val item = input.substring(start, end).trim().trimEnd(',', ';', '.')
+            if (item.isEmpty()) continue
+            if (i > 0) sb.append('\n')
+            val cap = item.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+            sb.append("• $cap")
+        }
+        return sb.toString()
     }
 
     /**

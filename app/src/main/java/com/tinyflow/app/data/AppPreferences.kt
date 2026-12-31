@@ -31,6 +31,9 @@ data class UserSettings(
     val customVocabulary: String = "",
     val snippets: List<VoiceSnippet> = emptyList(),
     val overlayEnabled: Boolean = false,
+    val autoShowOverlayOnlyInTextFields: Boolean = true,
+    val autoDetectLanguage: Boolean = false,
+    val autoReturnKeyboard: Boolean = false,
     val hapticFeedback: Boolean = true,
     val autoSaveNotes: Boolean = true,
     val threads: Int = 0 // 0 = auto big-core pin
@@ -61,6 +64,9 @@ class AppPreferences(private val context: Context) {
         val CUSTOM_VOCAB = stringPreferencesKey("custom_vocab")
         val SNIPPETS_JSON = stringPreferencesKey("snippets_json")
         val OVERLAY_ENABLED = booleanPreferencesKey("overlay_enabled")
+        val AUTO_SHOW_TEXT_FIELDS = booleanPreferencesKey("auto_show_text_fields")
+        val AUTO_DETECT_LANG = booleanPreferencesKey("auto_detect_lang")
+        val AUTO_RETURN_KEYBOARD = booleanPreferencesKey("auto_return_keyboard")
         val HAPTIC = booleanPreferencesKey("haptic")
         val AUTO_SAVE_NOTES = booleanPreferencesKey("auto_save_notes")
         val THREADS = intPreferencesKey("threads")
@@ -80,6 +86,9 @@ class AppPreferences(private val context: Context) {
             customVocabulary = prefs[Keys.CUSTOM_VOCAB] ?: "",
             snippets = parseSnippets(prefs[Keys.SNIPPETS_JSON]),
             overlayEnabled = prefs[Keys.OVERLAY_ENABLED] ?: false,
+            autoShowOverlayOnlyInTextFields = prefs[Keys.AUTO_SHOW_TEXT_FIELDS] ?: true,
+            autoDetectLanguage = prefs[Keys.AUTO_DETECT_LANG] ?: false,
+            autoReturnKeyboard = prefs[Keys.AUTO_RETURN_KEYBOARD] ?: false,
             hapticFeedback = prefs[Keys.HAPTIC] ?: true,
             autoSaveNotes = prefs[Keys.AUTO_SAVE_NOTES] ?: true,
             threads = prefs[Keys.THREADS] ?: 0
@@ -131,6 +140,18 @@ class AppPreferences(private val context: Context) {
 
     suspend fun setOverlayEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.OVERLAY_ENABLED] = enabled }
+    }
+
+    suspend fun setAutoShowOverlayOnlyInTextFields(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_SHOW_TEXT_FIELDS] = enabled }
+    }
+
+    suspend fun setAutoDetectLanguage(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_DETECT_LANG] = enabled }
+    }
+
+    suspend fun setAutoReturnKeyboard(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.AUTO_RETURN_KEYBOARD] = enabled }
     }
 
     suspend fun setHapticFeedback(enabled: Boolean) {

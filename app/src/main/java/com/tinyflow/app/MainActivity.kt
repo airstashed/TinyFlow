@@ -387,6 +387,9 @@ private fun TinyFlowRoot(app: TinyFlowApp) {
                         }
                     },
                     onUpdateSnippets = { list -> scope.launch { app.preferences.setSnippets(list) } },
+                    onUpdateAutoDetectLang = { v -> scope.launch { app.preferences.setAutoDetectLanguage(v) } },
+                    onUpdateAutoShowInTextFields = { v -> scope.launch { app.preferences.setAutoShowOverlayOnlyInTextFields(v) } },
+                    onUpdateAutoReturnKeyboard = { v -> scope.launch { app.preferences.setAutoReturnKeyboard(v) } },
                     onUpdateAutoSaveNotes = { v -> scope.launch { app.preferences.setAutoSaveNotes(v) } },
                     onUpdateHaptic = { v -> scope.launch { app.preferences.setHapticFeedback(v) } },
                     onUpdateBeam = { v -> scope.launch { app.preferences.setBeamWidth(v) } },
